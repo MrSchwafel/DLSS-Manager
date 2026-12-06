@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-11-28T17:30:05Z",
+  "updatedAtUtc": "2026-12-06T11:47:51Z",
   "hotfixes": [
     {
       "version": "621.35",
@@ -100,6 +100,17 @@
       "summary": "NVIDIA Rolls Out GeForce Hotfix Display Driver 576.26 For Fixing Grey Screen Crashes, Display Flickers And More - Wccftech",
       "sha256": "",
       "directUrl": "https://international.download.nvidia.com/Windows/576.26hf/576.26-desktop-notebook-win10-win11-64bit-international-dch.hf.exe"
+    },
+    {
+      "version": "537.09",
+      "series": "5xx",
+      "releaseDate": "2023-08-11",
+      "title": "GeForce Hotfix Display Driver version 537.09",
+      "pageUrl": "https://news.google.com/rss/articles/CBMiqwFBVV95cUxNSDlVN09yVURDTmhSRkFhQWp6ajMybFpmMVJTeGUzU2ZRVy1zTXRWTk1aUEtIb01XSnNMeGlFb29BTXNfSGotWWMyekRaT3cyRUd3RXhEWmxjV2Q5WmN3NDl6X3hWekVJY1hJV0M4dGhRSlp5SzdaTWJ0clZpSUk4cHVrcExaekprTDJ0TkhpNlV2RXotN2syZmFnbUd2aXgwRmJmRVl0WXRxLXPSAbABQVVfeXFMUEtoenJaMDVabFlNR2NDa1BYUkU3WDVXT25qa2treHlQaUJ4TGM4dklwTHdSSUhfeDFHcG50NUdBOC1RRS1tZ241YzNyZ2NMakl4NDhMc0VtM3ZtSFd5UkcyLTRqYl82NUo1dlZOZG1palVlbnhZalYwd2Q3eE9WcGV4OWhhaWw2SktsSUtnZ3M3V1ZYR0lJaFZpVWNMQi0ySDM0NGZJMUtDQzNjUjJfdEI?oc=5",
+      "forumUrl": "https://www.nvidia.com/en-us/geforce/forums/game-ready-drivers/13/",
+      "summary": "New NVIDIA Geforce Hotfix Driver 537.09 Addresses Ratchet & Clank: Rift Apart Performance Fluctuations - Wccftech",
+      "sha256": "",
+      "directUrl": "https://international.download.nvidia.com/Windows/537.09hf/537.09-desktop-notebook-win10-win11-64bit-international-dch.hf.exe"
     }
   ]
 }
