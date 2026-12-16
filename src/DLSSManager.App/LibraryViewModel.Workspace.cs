@@ -64,6 +64,8 @@ public sealed partial class LibraryViewModel
     private LocalizedText toastActionLabel = "";
     private Func<Task>? toastAction;
     private LocalizedText gpu = Message("Workspace.DetectingGraphicsCard");
+    private string? gpuDisplayName;
+    private string gpuDriverSummary = "";
     private DllCatalogEntry? selectedOptiPackage;
     private bool overlay;
     private LocalizedText presetStatus = Message("Workspace.ReadNVIDIAApplicationProfile");
@@ -101,6 +103,15 @@ public sealed partial class LibraryViewModel
         .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
         .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion.Split('+')[0];
     public string LibraryStorageSummary => GetText("Workspace.BackedUpDLLsLastScan", Backups.Length, lastScan?.ToString("g", Culture) ?? "—");
+    public string BackupCountSummary => GetText("Workspace.BackedUpDLLs", Backups.Length);
+    public string LastScanSummary => GetText("Workspace.LastScan", LastScanLabel);
+
+    private void NotifyStorageSummary()
+    {
+        Notify(nameof(LibraryStorageSummary));
+        Notify(nameof(BackupCountSummary));
+        Notify(nameof(LastScanSummary));
+    }
     public LocalizedText[] Activity { get => activity; private set => Set(ref activity, value); }
     public string[] Logs => [.. Notes.Concat(Activity.Reverse()).Select(message => message.Text)];
     private System.Windows.Threading.DispatcherTimer? toastTimer;
@@ -184,7 +195,20 @@ public sealed partial class LibraryViewModel
     }
 
     internal void ShowStatusToast() => Toast = Status;
-    public LocalizedText Gpu { get => gpu; private set => Set(ref gpu, value); }
+    public LocalizedText Gpu
+    {
+        get => gpu;
+        private set
+        {
+            Set(ref gpu, value);
+            Notify(nameof(GpuDisplayName));
+            Notify(nameof(GpuDriverSummary));
+            Notify(nameof(HasGpuDriverSummary));
+        }
+    }
+    public string GpuDisplayName => gpuDisplayName ?? Gpu.Text;
+    public string GpuDriverSummary => gpuDriverSummary;
+    public bool HasGpuDriverSummary => !string.IsNullOrEmpty(gpuDriverSummary);
     public string DataPath => storage;
     public bool ScanLaunchersOnStartup => settings.ScanLaunchersOnStartup;
     public bool ExcludeAntiCheatGames => settings.ExcludeAntiCheatGames;
@@ -196,8 +220,15 @@ public sealed partial class LibraryViewModel
     public string DefaultProxy { get; set; } = "";
     public string? AntiCheatNotice => SelectedLibraryGame?.Inventory?.AntiCheat is { Length: > 0 } names ?
         GetText("Workspace.AntiCheatDetectedChangingFilesFromThe", string.Join(", ", names)) : null;
+    internal static string NormalizePathKey(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return path;
+        try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch (ArgumentException) { return path; }
+    }
+
     public bool OptiInstalled => optiInstalledProxy is not null ||
-        SelectedLibraryGame is { } row && managedOpti.Contains(row.Path);
+        SelectedLibraryGame is { } row && managedOpti.Contains(NormalizePathKey(row.Path));
     public string OptiStatus => OptiInstalled ? optiInstalledProxy is { } proxy ? GetText("Workspace.Installed", proxy) : GetText("Drivers.Installed") :
         SelectedLibraryGame?.Inventory?.OptiScalerPresent == true ? GetText("Workspace.OptiScalerFilesDetected") : GetText("Cockpit.NotInstalled");
     public bool OptiHasFiles => OptiInstalled || SelectedLibraryGame?.Inventory?.OptiScalerPresent == true;
@@ -285,6 +316,7 @@ public sealed partial class LibraryViewModel
     {
         InitializeCockpitCommands();
         InitializeExecutableCommands();
+        InitializeCatalogCacheCommands();
         ToggleStartupScan = new Command(() => RunAsync(t => SaveSettingsAsync(settings with
             { ScanLaunchersOnStartup = !ScanLaunchersOnStartup }, t)), () => !IsBusy);
         ToggleAntiCheatFilter = new Command(() => RunAsync(t => SaveSettingsAsync(settings with
@@ -319,7 +351,7 @@ public sealed partial class LibraryViewModel
             SelectedLibraryGame?.Inventory is { } game &&
             ExecutableFor(game) is not null && (!game.OptiScalerPresent || optiInstalledProxy is not null));
         RemoveOpti = new Command(() => RunAsync(t => ChangeOptiAsync(true, t)), () => HasGame() &&
-            SelectedLibraryGame?.Inventory is { } game && ExecutableFor(game) is not null && managedOpti.Contains(game.Root.Path));
+            SelectedLibraryGame?.Inventory is { } game && ExecutableFor(game) is not null && managedOpti.Contains(NormalizePathKey(game.Root.Path)));
         ToggleOverlay = new Command(() => RunAsync(ToggleOverlayAsync), () => !IsBusy);
         ToggleGameOverlay = new Command(() => RunAsync(t =>
         {
@@ -426,14 +458,18 @@ public sealed partial class LibraryViewModel
             Notify(nameof(CanChooseDriverTooltipStyle));
             lastScan = settings.LastScan;
             Notify(nameof(LastScanLabel));
+            NotifyStorageSummary();
             DefaultProxy = string.IsNullOrWhiteSpace(settings.DefaultProxy) ? "" : settings.DefaultProxy;
             Notify(nameof(DefaultProxy));
             Notify(nameof(ScanPaths));
             Notify(nameof(ScanLaunchersOnStartup));
             LoadAutoUpdateSettings();
             Notify(nameof(ExcludeAntiCheatGames));
+            MaxLocalCatalogSizeMbText = MaxLocalCatalogSizeMb.ToString();
+            NotifyCatalogCacheUi();
             Notify(nameof(SilentDriverInstall));
             Notify(nameof(DeleteDriverInstallerAfterInstall));
+            Notify(nameof(RemoveNvidiaAppDesktopShortcutAfterInstall));
             GoogleTranslateApiKeyText = settings.GoogleTranslateApiKey ?? "";
             CustomHotfixFeedUrlText = string.IsNullOrWhiteSpace(settings.CustomHotfixFeedUrl)
                 ? HotfixFeedScanner.DefaultHotfixFeedUrl
@@ -449,10 +485,10 @@ public sealed partial class LibraryViewModel
             Notify(nameof(HasBatchTargets));
             Notify(nameof(CatalogRows));
             foreach (var game in await Task.Run(library.ReadInventories, token))
-                inventories[game.Root.Path] = game;
+                inventories[NormalizePathKey(game.Root.Path)] = game;
             RefreshBackups();
             foreach (var journal in await Task.Run(() => CreateTransactions().InstalledComponents("OptiScaler"), token))
-                managedOpti.Add(journal.Root);
+                managedOpti.Add(NormalizePathKey(journal.Root));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -460,6 +496,12 @@ public sealed partial class LibraryViewModel
         }
         await RefreshDetectedGpuAsync(token);
         await ReconcilePendingDowngradeOnCheckAsync(token);
+        try
+        {
+            await EnforceCatalogCacheLimitAsync(token);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { Notes = [.. Notes, Message("Catalog.CacheCleanupFailed", e.Message)]; }
         try
         {
             await Task.Run(() => DriverService.CleanupOnStartup(
@@ -483,13 +525,22 @@ public sealed partial class LibraryViewModel
             var version = gpu.Name?.Contains("GeForce", StringComparison.OrdinalIgnoreCase) == true
                 ? NvidiaDriverLookup.GeForceVersion(gpu.Driver) : null;
             detectedGeForce = version is null ? null : (gpu.Name!, version);
+            gpuDisplayName = gpu.Name;
+            gpuDriverSummary = gpu.Name is null ? "" :
+                version is not null ? $"GeForce {NvidiaDriverLookup.Display(version)} · {gpu.Driver}" :
+                $"Windows {gpu.Driver}";
             Gpu = gpu.Name is null ? Message("Workspace.NoGPUDetected") : $"{gpu.Name}\nWindows {gpu.Driver}" +
                 (version is null ? "" : $" · GeForce {NvidiaDriverLookup.Display(version)}");
             drsStatus = await Task.Run(NvidiaProfiles.AccessStatus, token);
             Notify(nameof(DrsStatus));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        { Gpu = Message("Workspace.GPUDataUnavailable"); Notes = [.. Notes, e.Message]; }
+        {
+            gpuDisplayName = null;
+            gpuDriverSummary = "";
+            Gpu = Message("Workspace.GPUDataUnavailable");
+            Notes = [.. Notes, e.Message];
+        }
     }
 
     private static (string? Name, string Driver) ReadGpu()
@@ -550,8 +601,11 @@ public sealed partial class LibraryViewModel
         Notify(nameof(ScanPaths));
         Notify(nameof(ScanLaunchersOnStartup));
         Notify(nameof(ExcludeAntiCheatGames));
+        MaxLocalCatalogSizeMbText = MaxLocalCatalogSizeMb.ToString();
+        NotifyCatalogCacheUi();
         Notify(nameof(SilentDriverInstall));
         Notify(nameof(DeleteDriverInstallerAfterInstall));
+        Notify(nameof(RemoveNvidiaAppDesktopShortcutAfterInstall));
         GoogleTranslateApiKeyText = value.GoogleTranslateApiKey ?? "";
         CustomHotfixFeedUrlText = string.IsNullOrWhiteSpace(value.CustomHotfixFeedUrl)
             ? HotfixFeedScanner.DefaultHotfixFeedUrl
@@ -643,12 +697,15 @@ public sealed partial class LibraryViewModel
             .OrderBy(e => e.Kind).ThenByDescending(e => e.Version).ToArray();
         Notify(nameof(OptiPackages));
         SelectedOptiPackage = entry;
+        try { await EnforceCatalogCacheLimitAsync(token); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { Notes = [.. Notes, Message("Catalog.CacheCleanupFailed", e.Message)]; }
         Toast = Status = Message("Workspace.ProxyDLLInTheLocalCatalog", Message(entry.SourceLabelKey));
     }
 
     private async Task RememberInventoriesAsync(IEnumerable<ScanGame> games)
     {
-        foreach (var game in games) inventories[game.Root.Path] = game;
+        foreach (var game in games) inventories[NormalizePathKey(game.Root.Path)] = game;
         MatchLibraryFeatures();
         RefreshBackups();
         var snapshot = inventories.Values.ToArray();
@@ -681,7 +738,7 @@ public sealed partial class LibraryViewModel
         Notify(nameof(GameOverlay));
         Notify(nameof(AntiCheatNotice));
         NotifyOptiCard();
-        Notify(nameof(LibraryStorageSummary));
+        NotifyStorageSummary();
         Notify(nameof(LibraryBadge));
     }
 
@@ -889,8 +946,8 @@ public sealed partial class LibraryViewModel
             service.Remove(installation, existing, token);
             return existing;
         }, token);
-        if (remove) managedOpti.Remove(row.Path);
-        else managedOpti.Add(row.Path);
+        if (remove) managedOpti.Remove(NormalizePathKey(row.Path));
+        else managedOpti.Add(NormalizePathKey(row.Path));
         await RefreshGameInventoryAsync(game, installation.Executables[0]);
         RefreshModCockpit(force: true);
         RefreshInspector();

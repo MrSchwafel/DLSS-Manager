@@ -110,21 +110,39 @@
                             </WrapPanel>
                         </StackPanel>
                     </ScrollViewer>
-                    <Border x:Name="SidebarSystemCard" Grid.Row="1" Style="{StaticResource DetailSurface}" Padding="10,8" Margin="0,12,0,0">
+                    <Border x:Name="SidebarSystemCard" Grid.Row="1" Style="{StaticResource DetailSurface}" Padding="10,9" Margin="0,12,0,0">
                         <StackPanel>
-                            <TextBlock Text="{Binding Gpu.Text}" TextWrapping="Wrap" FontSize="12"/>
-                            <DockPanel Margin="0,6,0,0">
-                                <DockPanel.Style><Style TargetType="DockPanel"><Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasDriverUpdate}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                </Style.Triggers></Style></DockPanel.Style>
-                                <Button DockPanel.Dock="Right" Content="↻" Command="{Binding RefreshSystem}" ToolTip="{local:Loc Workspace.CheckForDriverAndAppUpdates}" Padding="5,0" MinHeight="22" Margin="4,0,0,0"/>
-                                <Button Foreground="{Binding DriverColor}" Command="{Binding OpenDriverPage}" HorizontalContentAlignment="Left"
-                                        Margin="0" Padding="5,0" MinHeight="22" ToolTip="{Binding DriverStatus.Text}">
-                                    <TextBlock Text="{Binding DriverStatus.Text}" TextWrapping="Wrap"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Command="{Binding RefreshSystem}" Style="{StaticResource InspectorPathButton}"
+                                        Width="24" Height="24" MinHeight="24" Padding="0" Margin="6,0,0,0" VerticalAlignment="Top"
+                                        ToolTip="{local:Loc Workspace.CheckForDriverAndAppUpdates}"
+                                        AutomationProperties.Name="{local:Loc Workspace.CheckForDriverAndAppUpdates}">
+                                    <TextBlock Text="&#xE72C;" Style="{StaticResource InspectorGlyph}" FontSize="11"/>
                                 </Button>
+                                <StackPanel VerticalAlignment="Center" ToolTip="{Binding Gpu.Text}">
+                                    <TextBlock Text="{Binding GpuDisplayName}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding GpuDriverSummary}" Foreground="{StaticResource Muted}" FontSize="11"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0"
+                                               Visibility="{Binding HasGpuDriverSummary, Converter={StaticResource ShowWhenTrue}}"/>
+                                </StackPanel>
                             </DockPanel>
+                            <Button Foreground="{Binding DriverColor}" Command="{Binding OpenDriverPage}"
+                                    HorizontalContentAlignment="Left"
+                                    Height="Auto" MinHeight="26" Padding="8,4" Margin="0,8,0,0" ToolTip="{Binding DriverStatus.Text}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource InspectorPathButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasDriverUpdate}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <TextBlock Text="{Binding DriverStatus.Text}" FontSize="11.5" TextWrapping="Wrap"/>
+                            </Button>
                             <DockPanel x:Name="RollbackSplitBar" Margin="0,5,0,0"
-                                      Visibility="{Binding ShowRollbackSplitBar, Converter={StaticResource ShowWhenTrue}}">
+                                       Visibility="{Binding ShowRollbackSplitBar, Converter={StaticResource ShowWhenTrue}}">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource DriverRollbackSplitMenuButton}"
                                         Tag="{Binding ElementName=RollbackSplitBar}" ContextMenu="{StaticResource DriverRollbackMenu}"
                                         Click="OpenRollbackMenu" ToolTip="{local:Loc Workspace.SelectAPreviousDriverHotfixWHQL}"
@@ -142,7 +160,24 @@
                                     </DockPanel>
                                 </Button>
                             </DockPanel>
-                            <DockPanel Margin="0,6,0,0" Visibility="{Binding HasDriverUpdate, Converter={StaticResource ShowWhenTrue}}">
+                            <Button Style="{StaticResource DriverSplitMainButton}" Tag="{Binding DriverVisualKind}"
+                                    Command="{Binding PrimaryDriverAction}" ToolTip="{Binding DriverButtonToolTip}"
+                                    Margin="0,8,0,0" Visibility="{Binding HasDriverUpdate, Converter={StaticResource ShowWhenTrue}}">
+                                <Button.ContextMenu>
+                                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+                                                 Background="{StaticResource Elevated}" Foreground="{StaticResource Ink}" BorderBrush="{StaticResource Outline}">
+                                        <MenuItem Header="{local:Loc Workspace.OpenReleaseNotesInBrowser}" Command="{Binding OpenDriverReleasePage}"/>
+                                        <MenuItem Header="{local:Loc Workspace.InstallInteractively}" Command="{Binding InstallDriverInteractive}"
+                                                  Visibility="{Binding IsDriverDownloaded, Converter={StaticResource ShowWhenTrue}}"/>
+                                        <MenuItem Header="{local:Loc Drivers.OpenDownloadFolder}" Command="{Binding OpenDriverCacheFolder}"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Left" Text="{Binding DriverButtonGlyph}" Style="{StaticResource InspectorGlyph}" FontSize="11" Margin="0,0,6,0"/>
+                                    <TextBlock Text="{Binding DriverButtonLabel}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </Button>
+                            <DockPanel Margin="0,5,0,0">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource DriverRollbackIconButton}" Tag="{Binding RollbackVisualKind}"
                                         ContextMenu="{StaticResource DriverRollbackMenu}" Click="HandleRollbackIconClick"
                                         ToolTip="{Binding RollbackIconToolTip}"
@@ -151,41 +186,34 @@
                                     <TextBlock Text="{Binding RollbackButtonGlyph}" Style="{StaticResource InspectorGlyph}" FontSize="12"/>
                                 </Button>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource DriverSplitIconButton}" Content="↗"
-                                        Command="{Binding OpenDriverReleasePage}" ToolTip="{Binding DriverReleasePageToolTip}"
-                                        Visibility="{Binding ShowDriverReleaseButton, Converter={StaticResource ShowWhenTrue}}"/>
+                                        Command="{Binding OpenDriverReleasePage}" ToolTip="{Binding DriverReleasePageToolTip}">
+                                    <Button.Visibility>
+                                        <Binding Path="ShowDriverReleaseButton" Converter="{StaticResource ShowWhenTrue}"/>
+                                    </Button.Visibility>
+                                </Button>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource DriverSplitIconButton}"
                                         Command="{Binding OpenDriverCacheFolder}" ToolTip="{local:Loc Workspace.OpenDriverDownloadFolderInExplorer}"
                                         Visibility="{Binding ShowDriverFolderButton, Converter={StaticResource ShowWhenTrue}}">
                                     <TextBlock Text="&#xE8B7;" Style="{StaticResource InspectorGlyph}"/>
                                 </Button>
-                                <Button Style="{StaticResource DriverSplitMainButton}" Tag="{Binding DriverVisualKind}"
-                                        Command="{Binding PrimaryDriverAction}" ToolTip="{Binding DriverButtonToolTip}">
-                                    <Button.ContextMenu>
-                                        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
-                                                     Background="{StaticResource Elevated}" Foreground="{StaticResource Ink}" BorderBrush="{StaticResource Outline}">
-                                            <MenuItem Header="{local:Loc Workspace.OpenReleaseNotesInBrowser}" Command="{Binding OpenDriverReleasePage}"/>
-                                            <MenuItem Header="{local:Loc Workspace.InstallInteractively}" Command="{Binding InstallDriverInteractive}"
-                                                      Visibility="{Binding IsDriverDownloaded, Converter={StaticResource ShowWhenTrue}}"/>
-                                            <MenuItem Header="{local:Loc Drivers.OpenDownloadFolder}" Command="{Binding OpenDriverCacheFolder}"/>
-                                        </ContextMenu>
-                                    </Button.ContextMenu>
-                                    <DockPanel>
-                                        <TextBlock DockPanel.Dock="Left" Text="{Binding DriverButtonGlyph}" Style="{StaticResource InspectorGlyph}" FontSize="11" Margin="0,0,5,0"/>
-                                        <TextBlock Text="{Binding DriverButtonLabel}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    </DockPanel>
+                                <Button Command="{Binding OpenNvidia}" Style="{StaticResource InspectorPathButton}"
+                                        Height="28" MinHeight="28" Padding="8,0" Margin="0" FontSize="11.5"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">
+                                    <TextBlock Text="{local:Loc Workspace.OpenNVIDIAApp}" TextTrimming="CharacterEllipsis"/>
                                 </Button>
                             </DockPanel>
-                            <DockPanel Margin="0,6,0,0">
-                                <Button DockPanel.Dock="Right" Content="↻" Command="{Binding RefreshSystem}" ToolTip="{local:Loc Workspace.CheckForDriverAndAppUpdates}"
-                                        Padding="5,0" MinHeight="22" Margin="4,0,0,0"
-                                        Visibility="{Binding HasDriverUpdate, Converter={StaticResource ShowWhenTrue}}"/>
-                                <Button Content="{local:Loc Workspace.OpenNVIDIAApp}" Command="{Binding OpenNvidia}" HorizontalAlignment="Left" Padding="5,0" MinHeight="22" Margin="0"/>
-                            </DockPanel>
-                            <TextBlock Text="{Binding CatalogSummary}" Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <TextBlock Text="{Binding DrsStatus}" Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                            <TextBlock Text="{Binding LibraryHealth}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/><Style.Triggers><DataTrigger Binding="{Binding HasUpdateDrift}" Value="True"><Setter Property="Foreground" Value="#F7C56C"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-                            <TextBlock Text="{Binding LibraryStorageSummary}" Foreground="{StaticResource Muted}" FontSize="11"
-                                       TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            <Border Height="1" Background="{StaticResource Outline}" Margin="0,9,0,7" Opacity="0.7"/>
+                            <TextBlock Text="{Binding CatalogSummary}" Foreground="{StaticResource Muted}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding CatalogSummary}"/>
+                            <TextBlock Text="{Binding DrsStatus}" Foreground="{StaticResource Muted}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis" Margin="0,2.5,0,0"/>
+                            <TextBlock Text="{Binding LibraryHealth}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2.5,0,0">
+                                <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/><Style.Triggers><DataTrigger Binding="{Binding HasUpdateDrift}" Value="True"><Setter Property="Foreground" Value="#F7C56C"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding BackupCountSummary}" Foreground="{StaticResource Muted}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis" Margin="0,2.5,0,0"/>
+                            <TextBlock Text="{Binding LastScanSummary}" Foreground="{StaticResource Muted}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis" Margin="0,2.5,0,0"/>
                             <StackPanel Margin="0,5,0,0" Visibility="{Binding IsBusy, Converter={StaticResource ShowWhenTrue}}">
                                 <TextBlock Text="{Binding Status.Text}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status.Text}"
                                            AutomationProperties.LiveSetting="Polite" FontSize="11"/>
@@ -196,11 +224,13 @@
                                                  IsIndeterminate="{Binding Indeterminate, Mode=OneWay}" Foreground="{StaticResource Accent}"/>
                                 </DockPanel>
                             </StackPanel>
-                            <TextBlock Text="{Binding AppUpdateLabel.Text}" Foreground="{StaticResource Accent}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0">
-                                <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
-                                    <DataTrigger Binding="{Binding AppUpdateLabel.Text}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                </Style.Triggers></Style></TextBlock.Style>
-                            </TextBlock>
+                            <Button Content="{Binding AppUpdateButtonLabel}" Command="{Binding InstallAppUpdate}"
+                                    Style="{StaticResource InspectorAccentButton}" ToolTip="{Binding AppUpdateToolTip}"
+                                    Visibility="{Binding HasAppUpdate, Converter={StaticResource ShowWhenTrue}}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    Height="28" MinHeight="28" FontSize="11.5" Margin="0,6,0,0"/>
+                            <TextBlock Text="{Binding AppUpdateLabel.Text}" Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
+                                       Visibility="{Binding ShowAppUpdateErrorLabel, Converter={StaticResource ShowWhenTrue}}"/>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -244,6 +274,10 @@
                             <Setter Property="Background" Value="#422D1D"/>
                             <Setter Property="BorderBrush" Value="#F7C56C"/>
                         </DataTrigger>
+                        <DataTrigger Binding="{Binding ToastKind}" Value="Error">
+                            <Setter Property="Background" Value="#451E22"/>
+                            <Setter Property="BorderBrush" Value="#F87171"/>
+                        </DataTrigger>
                     </Style.Triggers>
                 </Style></Border.Style>
                 <DockPanel>
@@ -252,7 +286,7 @@
                     <Button DockPanel.Dock="Right" Content="{Binding ToastActionLabel.Text}" Command="{Binding InvokeToastAction}"
                             Visibility="{Binding HasToastAction, Converter={StaticResource ShowWhenTrue}}"
                             Margin="10,0,0,0" Padding="8,2" MinHeight="25"/>
-                    <ScrollViewer MaxHeight="48" VerticalAlignment="Center"
+                    <ScrollViewer MaxHeight="84" VerticalAlignment="Center"
                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                         <TextBlock Text="{Binding Toast.Text}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     </ScrollViewer>
@@ -569,12 +603,26 @@
                                                         <ComboBox Style="{StaticResource ModProxyPicker}" Width="125" Height="30" Margin="0,0,6,6"
                                                                   ItemsSource="{Binding ModProxies}" SelectedItem="{Binding SelectedModProxy}"
                                                                   AutomationProperties.Name="{local:Loc Workspace.UnlockerProxy}" IsEnabled="{Binding HasUnlockerProxies}"/>
-                                                        <Button Content="{Binding UnlockerInstallLabel}" Style="{StaticResource ModPrimary}" MinWidth="112" Padding="10,0" Margin="0,0,6,6" Command="{Binding InstallUnlocker}"/>
+                                                        <Button Content="{Binding UnlockerInstallLabel}" Style="{StaticResource ModPrimary}" MinWidth="112" Padding="10,0" Margin="0,0,6,6"
+                                                                Command="{Binding InstallUnlocker}" ToolTip="{Binding UnlockerInstallToolTip}" ToolTipService.ShowOnDisabled="True"/>
                                                         <Button Style="{StaticResource ModAction}" Padding="10,0" Margin="0,0,6,6" Command="{Binding EditUnlockerIni}" Content="{local:Loc Workspace.INIModSettings}"/>
                                                         <Button Style="{StaticResource ModAction}" Padding="10,0" Margin="0,0,6,6" Command="{Binding ApplyUnlockerIni}"
                                                                 ToolTip="{local:Loc Workspace.ApplyOrRestoreSavedINIValuesNow}" Content="{local:Loc Workspace.ApplyINIValues}"/>
                                                         <Button Content="{local:Loc Common.Remove}" Style="{StaticResource ModRemove}" Padding="10,0" Margin="0,0,6,6" Command="{Binding RemoveUnlocker}"/>
                                                     </WrapPanel>
+                                                    <TextBlock Text="{Binding UnlockerHint}" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,4"
+                                                               Visibility="{Binding HasUnlockerHint, Converter={StaticResource ShowWhenTrue}}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#F7C56C"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasUnlockerError}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#FCA5A5"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                     <Expander Header="{local:Loc Workspace.ScanDetails}" Foreground="{StaticResource Ink}">
                                                         <StackPanel Margin="0,6,0,0">
                                                             <TextBlock Text="{Binding UnlockerStatus}" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
@@ -981,6 +1029,17 @@
                                     <Button Content="{local:Loc Workspace.ReplaceFolderList}" Command="{Binding EditScanPaths}"/>
                                     <Button Content="{local:Loc Workspace.ClearFolderList}" Command="{Binding ClearScanPaths}"/>
                                 </WrapPanel>
+                                <Border Height="1" Background="{StaticResource Outline}" Margin="0,10,0,8" Opacity="0.7"/>
+                                <TextBlock Text="{local:Loc Catalog.LocalCatalogStorageLimit}" FontSize="14.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="{local:Loc Catalog.LocalCatalogStorageLimitHint}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                <TextBlock Text="{Binding CatalogCacheSummary}" Style="{StaticResource Mono}" Margin="0,0,0,7"/>
+                                <WrapPanel>
+                                    <TextBlock Text="{local:Loc Catalog.MaxLocalCatalogSizeMb}" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                                    <TextBox Text="{Binding MaxLocalCatalogSizeMbText, UpdateSourceTrigger=PropertyChanged}" Width="88"
+                                             AutomationProperties.Name="{local:Loc Catalog.MaxLocalCatalogSizeMb}" Margin="0,0,8,6"/>
+                                    <Button Content="{local:Loc Catalog.SaveCatalogLimit}" Command="{Binding SaveCatalogLimit}" Margin="0,0,8,6"/>
+                                    <Button Content="{Binding ClearCatalogCacheLabel}" Command="{Binding ClearCatalogCache}" Margin="0,0,0,6"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource DetailSurface}" Margin="0,0,0,10">
@@ -1044,6 +1103,11 @@
                                 <CheckBox Content="{local:Loc Workspace.DeleteDriverInstallersAfterInstallation}"
                                           IsChecked="{Binding DeleteDriverInstallerAfterInstall, Mode=OneWay}" Command="{Binding ToggleDeleteDriverInstallerAfterInstall}"
                                           Margin="0,0,0,8"/>
+                                <CheckBox Content="{local:Loc Workspace.RemoveNVIDIAAppDesktopShortcutAfterInstall}"
+                                          IsChecked="{Binding RemoveNvidiaAppDesktopShortcutAfterInstall, Mode=OneWay}"
+                                          Command="{Binding ToggleRemoveNvidiaAppDesktopShortcutAfterInstall}"/>
+                                <TextBlock Text="{local:Loc Workspace.RemovesNewlyCreatedNVIDIAAppDesktopShortcut}"
+                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="24,3,0,8"/>
                                 <CheckBox Content="{Binding TranslateDriverSummariesLabel}"
                                           IsChecked="{Binding TranslateDriverSummaries, Mode=OneWay}" Command="{Binding ToggleTranslateDriverSummaries}"
                                           Visibility="{Binding CanTranslateDriverSummaries, Converter={StaticResource ShowWhenTrue}}"

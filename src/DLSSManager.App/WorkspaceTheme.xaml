@@ -492,7 +492,7 @@
         <Setter Property="Height" Value="28"/>
         <Setter Property="MinHeight" Value="28"/>
         <Setter Property="Padding" Value="0"/>
-        <Setter Property="Margin" Value="3,0,0,0"/>
+        <Setter Property="Margin" Value="4,0,0,0"/>
         <Setter Property="Background" Value="#14F59E0B"/>
         <Setter Property="BorderBrush" Value="#4DF59E0B"/>
         <Setter Property="Foreground" Value="#FCD34D"/>

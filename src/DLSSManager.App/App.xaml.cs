@@ -26,6 +26,8 @@ public partial class App : Application
             return;
         }
 
+        UpdateService.CleanupPreviousBinaries(Environment.ProcessPath, Path.Combine(DataFolders.AppCache, "app-updates"));
+
         try
         {
             var settings = new GameLibraryService(DataFolders.Active).ReadSettings();
@@ -45,6 +47,12 @@ public partial class App : Application
     internal static bool StartsInTray(IEnumerable<string> args) =>
         args.Contains("--minimized", StringComparer.OrdinalIgnoreCase) ||
         args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
+
+    internal void ReleaseSingleInstanceForRestart()
+    {
+        instance?.Dispose();
+        instance = null;
+    }
 
     protected override void OnExit(ExitEventArgs e)
     {

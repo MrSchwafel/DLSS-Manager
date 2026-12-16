@@ -6,6 +6,18 @@ namespace DLSSManager.Core;
 public sealed record ModPackageFile(string RelativePath, string Source, string Sha256);
 public sealed record ModPackage(string Proxy, IReadOnlyList<ModPackageFile> Files)
 {
+    // Upstream recommended proxy priority: version.dll first, render-path proxies (dxgi.dll, d3d12.dll) last.
+    public static readonly IReadOnlyList<string> DefaultProxies =
+        ["version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "dxgi.dll", "d3d12.dll"];
+
+    private static int ProxyPriority(string name)
+    {
+        for (var i = 0; i < DefaultProxies.Count; i++)
+            if (DefaultProxies[i].Equals(name, StringComparison.OrdinalIgnoreCase))
+                return i;
+        return DefaultProxies.Count;
+    }
+
     public static string[] ReadProxies(string source)
     {
         var root = SafePaths.Root(source);
@@ -15,7 +27,10 @@ public sealed record ModPackage(string Proxy, IReadOnlyList<ModPackageFile> File
         return files.Append(defaultProxy)
             .Where(p => (SafePaths.Attributes(p) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0)
             .Select(Path.GetFileName).OfType<string>().Where(DllDetectionService.IsProxy)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(ProxyPriority)
+            .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     public static ModPackage Read(string source, string proxy, CancellationToken token = default, bool backupLayout = false)
@@ -71,7 +86,7 @@ public sealed class ModInstallationService(FileTransactions transactions, ModIni
 {
     public Guid? Install(Installation game, string executable, string nativeFrameGenerationDll,
         ModPackage package, ModPackage? previous = null, CancellationToken token = default, ModRevision? revision = null,
-        bool recordUnchanged = true)
+        bool recordUnchanged = true, bool overwriteUnmanaged = false)
     {
         var root = SafePaths.Root(game.Root);
         var frameGeneration = SafePaths.Child(root, nativeFrameGenerationDll);
@@ -80,7 +95,7 @@ public sealed class ModInstallationService(FileTransactions transactions, ModIni
             DllDetectionService.Inspect(frameGeneration, token) is not { IsDll: true, Machine: Machine.Amd64 })
             throw new IOException(GetText("ModInstallationService.ANativeX64FrameGenerationDLLIs"));
 
-        return Apply(game, executable, package, previous, token, revision, recordUnchanged);
+        return Apply(game, executable, package, previous, token, revision, recordUnchanged, overwriteUnmanaged);
     }
 
     public Guid? Uninstall(Installation game, string executable, ModPackage installedPackage,
@@ -88,7 +103,7 @@ public sealed class ModInstallationService(FileTransactions transactions, ModIni
         Apply(game, executable, null, installedPackage, token, revision);
 
     private Guid? Apply(Installation game, string executable, ModPackage? desired, ModPackage? previous,
-        CancellationToken token, ModRevision? revision, bool recordUnchanged = true)
+        CancellationToken token, ModRevision? revision, bool recordUnchanged = true, bool overwriteUnmanaged = false)
     {
         var root = SafePaths.Root(game.Root);
         var exe = SafePaths.Child(root, executable);
@@ -117,7 +132,8 @@ public sealed class ModInstallationService(FileTransactions transactions, ModIni
             if (!ownsIni && current is not null && current != oldFiles.GetValueOrDefault(key)?.Sha256)
             {
                 if (isIni || (next is null && desired is null)) continue;
-                throw new IOException(GetText("ModInstallationService.AnExternalOrModifiedFileIsBlocking", key));
+                if (!overwriteUnmanaged || next is null)
+                    throw new IOException(GetText("ModInstallationService.AnExternalOrModifiedFileIsBlocking", key));
             }
             if (current == next?.Sha256) continue;
             // Keep an existing INI on update so custom values and comments survive.
@@ -125,7 +141,38 @@ public sealed class ModInstallationService(FileTransactions transactions, ModIni
             plan.Add(new(Path.GetRelativePath(root, full), current, next?.Source, next?.Sha256));
         }
 
-        return plan.Count == 0 && (revision is null || !recordUnchanged) ? null : transactions.Apply(game, plan, token, createTargetDirectories: true, mod: revision);
+        Guid? id = plan.Count == 0 && (revision is null || !recordUnchanged) ? null : transactions.Apply(game, plan, token, createTargetDirectories: true, mod: revision);
+        if (desired is null)
+            CleanupEmptyModDirectories(SafePaths.Child(target, "dlssg_sm86"));
+        return id;
+    }
+
+    private static void CleanupEmptyModDirectories(string modDirectory)
+    {
+        if (!Directory.Exists(modDirectory) ||
+            (SafePaths.Attributes(modDirectory) is { } rootAttr && rootAttr.HasFlag(FileAttributes.ReparsePoint)))
+            return;
+        try
+        {
+            var dirs = Directory.EnumerateDirectories(modDirectory, "*", SearchOption.AllDirectories)
+                .OrderByDescending(d => d.Length)
+                .ToArray();
+            foreach (var dir in dirs)
+            {
+                if (SafePaths.Attributes(dir) is { } attr && attr.HasFlag(FileAttributes.ReparsePoint)) continue;
+                if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                {
+                    SafePaths.ClearReadOnly(dir);
+                    Directory.Delete(dir);
+                }
+            }
+            if (!Directory.EnumerateFileSystemEntries(modDirectory).Any())
+            {
+                SafePaths.ClearReadOnly(modDirectory);
+                Directory.Delete(modDirectory);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static Dictionary<string, ModPackageFile> Index(ModPackage? package)

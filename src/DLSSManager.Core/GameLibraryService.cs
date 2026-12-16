@@ -18,6 +18,7 @@ public sealed record ManagerSettings(string[] ScanFolders, string DefaultProxy =
     int AutoUpdateIntervalMinutes = 60,
     bool SilentDriverInstall = false,
     bool DeleteDriverInstallerAfterInstall = true,
+    bool RemoveNvidiaAppDesktopShortcutAfterInstall = false,
     PendingDriverDowngrade? PendingDowngrade = null,
     string? DduExecutablePath = null,
     bool TranslateDriverSummaries = false,
@@ -26,7 +27,8 @@ public sealed record ManagerSettings(string[] ScanFolders, string DefaultProxy =
     string? CustomHotfixFeedUrl = HotfixFeedScanner.DefaultHotfixFeedUrl,
     string? GoogleSearchApiKey = null,
     string? GoogleSearchCx = null,
-    string DriverTooltipStyle = nameof(global::DLSSManager.Core.DriverTooltipStyle.Compact));
+    string DriverTooltipStyle = nameof(global::DLSSManager.Core.DriverTooltipStyle.Compact),
+    int MaxLocalCatalogSizeMb = CatalogCacheService.DefaultMaxSizeMb);
 
 public sealed class GameLibraryService(string storage)
 {

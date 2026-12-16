@@ -1273,6 +1273,91 @@ public sealed partial class NvidiaDriverService(
         return targetRemoved || !File.Exists(path);
     }
 
+    public static readonly string[] NvidiaAppDesktopShortcutNames = ["NVIDIA App.lnk"];
+
+    public sealed record DesktopShortcutCleanupResult(
+        string[] RemovedPaths,
+        string[] ElevatedRequiredPaths,
+        string[] FailedPaths);
+
+    public static IReadOnlyList<string> DefaultDesktopDirectories()
+    {
+        var dirs = new List<string>(2);
+        foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
+        {
+            var path = Environment.GetFolderPath(folder);
+            if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path) &&
+                !dirs.Contains(path, StringComparer.OrdinalIgnoreCase))
+            {
+                dirs.Add(path);
+            }
+        }
+        return dirs;
+    }
+
+    public static HashSet<string> SnapshotNvidiaAppDesktopShortcuts(IEnumerable<string>? desktopDirectories = null)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in EnumerateNvidiaAppDesktopShortcuts(desktopDirectories ?? DefaultDesktopDirectories()))
+        {
+            existing.Add(candidate);
+        }
+        return existing;
+    }
+
+    public static DesktopShortcutCleanupResult CleanupNewNvidiaAppDesktopShortcuts(
+        IReadOnlySet<string> existingBeforeInstall,
+        IEnumerable<string>? desktopDirectories = null)
+    {
+        var removed = new List<string>();
+        var elevatedRequired = new List<string>();
+        var failed = new List<string>();
+
+        foreach (var path in EnumerateNvidiaAppDesktopShortcuts(desktopDirectories ?? DefaultDesktopDirectories()))
+        {
+            if (existingBeforeInstall.Contains(path))
+                continue;
+
+            try
+            {
+                SafePaths.RejectLinks(path);
+                File.Delete(path);
+                removed.Add(path);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                elevatedRequired.Add(path);
+            }
+            catch (IOException)
+            {
+                failed.Add(path);
+            }
+        }
+
+        return new DesktopShortcutCleanupResult(removed.ToArray(), elevatedRequired.ToArray(), failed.ToArray());
+    }
+
+    private static IEnumerable<string> EnumerateNvidiaAppDesktopShortcuts(IEnumerable<string> desktopDirectories)
+    {
+        var yielded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rawDir in desktopDirectories)
+        {
+            if (string.IsNullOrWhiteSpace(rawDir) || !Directory.Exists(rawDir))
+                continue;
+
+            string dir;
+            try { dir = Path.GetFullPath(rawDir); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+
+            foreach (var name in NvidiaAppDesktopShortcutNames)
+            {
+                var fullPath = Path.Combine(dir, name);
+                if (File.Exists(fullPath) && yielded.Add(fullPath))
+                    yield return fullPath;
+            }
+        }
+    }
+
     private static bool TryDeleteFile(string path)
     {
         try

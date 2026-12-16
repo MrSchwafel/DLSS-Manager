@@ -54,6 +54,22 @@ public static class SafePaths
             if (Attributes(current) is { } flags && flags.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException(GetText("SafePaths.LinksOrReparsePointsAreNotAllowed", current));
     }
+
+    public static void ClearReadOnly(string path)
+    {
+        if (Attributes(path) is { } flags && flags.HasFlag(FileAttributes.ReadOnly))
+            File.SetAttributes(path, flags & ~FileAttributes.ReadOnly);
+    }
+
+    public static void DeleteDirectory(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+            if (Attributes(entry) is { } flags && (flags & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint)) == FileAttributes.ReadOnly)
+                File.SetAttributes(entry, flags & ~FileAttributes.ReadOnly);
+        ClearReadOnly(path);
+        Directory.Delete(path, recursive: true);
+    }
 }
 
 internal static class DurableFiles

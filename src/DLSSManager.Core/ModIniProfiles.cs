@@ -33,8 +33,62 @@ public sealed class ModIniProfiles(string storage, int? recommendedFrames = null
         var profile = JsonSerializer.Deserialize<IniProfile>(input);
         if (profile is not { Values: not null, Expert: not null })
             throw new IOException(GetText("Ini.InvalidINIProfile"));
+        if (mod == IniMod.Sm86)
+            profile = MigrateLegacySm86(profile);
         Validate(mod, profile.Values.Concat(profile.Expert));
         return profile;
+    }
+
+    private static IniProfile MigrateLegacySm86(IniProfile profile)
+    {
+        var all = profile.Values.Concat(profile.Expert).ToArray();
+        var hasDlssgOptimized = all.Any(s => s is not null && s.Matches("DLSSG", "Optimized"));
+        var hasDlssgPreset = all.Any(s => s is not null && s.Matches("DLSSG", "Preset"));
+        return new(MigrateList(profile.Values, ref hasDlssgOptimized, ref hasDlssgPreset),
+            MigrateList(profile.Expert, ref hasDlssgOptimized, ref hasDlssgPreset));
+
+        static IniSetting[] MigrateList(IniSetting[] entries, ref bool hasOptimized, ref bool hasPreset)
+        {
+            var result = new List<IniSetting>(entries.Length);
+            foreach (var entry in entries)
+            {
+                if (entry is null) continue;
+                ModIniService.Validate(entry);
+                if (entry.Matches("FrameGeneration", "Optimized") || entry.Matches("Compatibility", "OptimizedKernels"))
+                {
+                    if (!hasOptimized)
+                    {
+                        result.Add(new("DLSSG", "Optimized", entry.Value));
+                        hasOptimized = true;
+                    }
+                    continue;
+                }
+                if (entry.Matches("Compatibility", "Preset"))
+                {
+                    if (!hasPreset)
+                    {
+                        var mapped = entry.Value.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "A" : entry.Value;
+                        result.Add(new("DLSSG", "Preset", mapped));
+                        hasPreset = true;
+                    }
+                    continue;
+                }
+                if (IsRemovedSm86Key(entry.Section, entry.Key))
+                    continue;
+                if (entry.Matches("DLSSG", "Preset") && entry.Value.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(entry with { Value = "A" });
+                    continue;
+                }
+                if (entry.Matches("Runtime", "Mode") && entry.Value.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(entry with { Value = "Bundled" });
+                    continue;
+                }
+                result.Add(entry);
+            }
+            return result.ToArray();
+        }
     }
 
     public void Save(IniMod mod, string? gameRoot, IniProfile profile)

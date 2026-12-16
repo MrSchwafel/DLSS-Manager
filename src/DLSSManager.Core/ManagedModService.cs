@@ -20,39 +20,47 @@ public sealed class ManagedModService(FileTransactions transactions, string snap
     public byte[]? InstalledIniBase(Installation game, string executable)
     {
         var version = History(game, executable).FirstOrDefault()?.Mod?.Version;
-        if (version is null) return null;
-        var ini = Load(version).Files.Single(f => f.RelativePath.Equals("dlssg_sm86.ini", StringComparison.OrdinalIgnoreCase));
+        if (version is null || TryLoad(version) is not { } snapshot) return null;
+        var ini = snapshot.Files.Single(f => f.RelativePath.Equals("dlssg_sm86.ini", StringComparison.OrdinalIgnoreCase));
         return ModIniService.ReadVerified(ini.Source, ini.Sha256);
     }
 
     public Guid? Install(Installation game, string executable, string frameGeneration, ModPackage package,
-        string label, string? releaseTag = null, bool newerOnly = false, CancellationToken token = default)
+        string label, string? releaseTag = null, bool newerOnly = false, CancellationToken token = default,
+        bool overwriteUnmanaged = false)
     {
         var slot = CanonicalExecutable(game, executable);
-        var current = History(game, executable).FirstOrDefault();
+        var history = History(game, executable);
+        var current = history.FirstOrDefault();
         if (newerOnly && (current?.Mod is not { UpdatesPaused: false, Version.ReleaseTag: { } currentTag } ||
-            !DllVersionService.IsUpgrade(currentTag.TrimStart('v', 'V'), releaseTag?.TrimStart('v', 'V'))))
+            !ModDownloadService.IsUpgrade(currentTag, releaseTag)))
             return null;
 
-        var previous = current?.Mod?.Version is { } installed ? Load(installed) : package;
-        if (current?.Mod?.Version is { } existing && !current.Mod.UpdatesPaused &&
+        var loadedInstalled = current?.Mod?.Version is { } installed ? TryLoad(installed) : null;
+        var previous = loadedInstalled ??
+            (current?.Mod?.Version is { } missingSnapshot ? ReconstructFromHistory(history, missingSnapshot) : package);
+        if (loadedInstalled is not null && current?.Mod?.Version is { } existing && !current.Mod.UpdatesPaused &&
             existing.Label == label && existing.ReleaseTag == releaseTag &&
             StringComparer.OrdinalIgnoreCase.Equals(existing.Proxy, package.Proxy) &&
             previous.Files.Select(f => (f.RelativePath, f.Sha256)).ToHashSet()
                 .SetEquals(package.Files.Select(f => (f.RelativePath, f.Sha256))))
             return new ModInstallationService(transactions, profiles).Install(game, executable, frameGeneration,
-                previous, previous, token, new(slot, current.Id, existing, false), recordUnchanged: false);
+                previous, previous, token, new(slot, current.Id, existing, false), recordUnchanged: false,
+                overwriteUnmanaged: overwriteUnmanaged);
         var version = Save(package, label, releaseTag, token);
         return new ModInstallationService(transactions, profiles).Install(game, executable, frameGeneration, Load(version),
-            previous, token, new(slot, current?.Id, version, false));
+            previous, token, new(slot, current?.Id, version, false), overwriteUnmanaged: overwriteUnmanaged);
     }
 
     public Guid? Remove(Installation game, string executable, ModPackage? legacy = null,
         CancellationToken token = default)
     {
         var slot = CanonicalExecutable(game, executable);
-        var current = History(game, executable).FirstOrDefault();
-        var previous = current?.Mod?.Version is { } installed ? Load(installed) : legacy;
+        var history = History(game, executable);
+        var current = history.FirstOrDefault();
+        var previous = current?.Mod?.Version is { } installed
+            ? TryLoad(installed) ?? ReconstructFromHistory(history, installed)
+            : legacy;
         if (previous is null) return null;
         return new ModInstallationService(transactions, profiles).Uninstall(game, executable, previous, token,
             new(slot, current?.Id, null, false));
@@ -67,7 +75,9 @@ public sealed class ManagedModService(FileTransactions transactions, string snap
         if (current is null || current.Id == revision) return null;
         var version = history.FirstOrDefault(j => j.Id == revision)?.Mod?.Version
             ?? throw new IOException(GetText("ManagedModService.TheSelectedSM86VersionBelongsToA"));
-        var previous = current.Mod!.Version is { } installed ? Load(installed) : null;
+        var previous = current.Mod!.Version is { } installed
+            ? TryLoad(installed) ?? ReconstructFromHistory(history, installed)
+            : null;
         return new ModInstallationService(transactions, profiles).Install(game, executable, frameGeneration,
             Load(version), previous, token, new(slot, current.Id, version, true));
     }
@@ -111,9 +121,42 @@ public sealed class ManagedModService(FileTransactions transactions, string snap
         }
         catch
         {
-            Directory.Delete(directory, recursive: true);
+            SafePaths.DeleteDirectory(directory);
             throw;
         }
+    }
+
+    private ModPackage? TryLoad(ModVersion version)
+    {
+        var directory = SafePaths.Child(SafePaths.Root(snapshotStorage), version.Snapshot.ToString("N"));
+        var manifest = SafePaths.Child(directory, "manifest.json");
+        return File.Exists(manifest) ? Load(version) : null;
+    }
+
+    private static ModPackage ReconstructFromHistory(TransactionJournal[] history, ModVersion installed)
+    {
+        var latest = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var journal in history)
+        {
+            if (journal.Mod?.Version is null) break;
+            var slotDir = Path.GetFullPath(journal.Mod.Slot, journal.Root);
+            foreach (var entry in journal.Entries)
+            {
+                var full = Path.GetFullPath(entry.Path, journal.Root);
+                if (!SafePaths.Contains(slotDir, full)) continue;
+                var relative = Path.GetRelativePath(slotDir, full).Replace('\\', '/');
+                if (!(relative.StartsWith("dlssg_sm86/", StringComparison.OrdinalIgnoreCase) ||
+                    relative.Equals("dlssg_sm86.ini", StringComparison.OrdinalIgnoreCase) ||
+                    relative.Equals(installed.Proxy, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                latest.TryAdd(relative, entry.After);
+            }
+        }
+        var files = latest
+            .Where(pair => pair.Value is { Length: 64 })
+            .Select(pair => new ModPackageFile(pair.Key, "", pair.Value!))
+            .ToArray();
+        return new(installed.Proxy, files);
     }
 
     private ModPackage Load(ModVersion version)

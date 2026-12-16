@@ -1,19 +1,57 @@
 using static DLSSManager.Core.LocalizationService;
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 
 namespace DLSSManager.Core;
 
 public sealed record DownloadedMod(string Tag, string Directory, string[] Proxies);
 
-public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
+public sealed partial class ModDownloadService(HttpClient client, string cacheDirectory)
 {
     private const string Repository = "sdli1995/dlssg_for_sm86";
     private const long MaxBytes = 512L * 1024 * 1024;
     private sealed record Release(string tag_name, bool draft, bool prerelease, Asset[] assets);
     private sealed record CachedRelease(string Tag, string Hash);
     private sealed record Asset(string name, long size, string? digest, string browser_download_url);
+
+    public readonly record struct ModReleaseVersion(Version Core, int PatchStage, int PatchNumber) : IComparable<ModReleaseVersion>
+    {
+        public int CompareTo(ModReleaseVersion other)
+        {
+            var core = Core.CompareTo(other.Core);
+            if (core != 0) return core;
+            var stage = PatchStage.CompareTo(other.PatchStage);
+            return stage != 0 ? stage : PatchNumber.CompareTo(other.PatchNumber);
+        }
+    }
+
+    [GeneratedRegex(@"\A[vV]?(?<core>[0-9]+\.[0-9]+(?:\.[0-9]+){0,2})(?:-(?<kind>bugfix|hotfix|patch|fix)[._-]?(?<seq>[0-9]{0,6}))?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StableReleaseTag();
+
+    public static ModReleaseVersion? ParseStableTag(string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return null;
+        var match = StableReleaseTag().Match(tag.Trim());
+        if (!match.Success || DllVersionService.Parse(match.Groups["core"].Value) is not { } core)
+            return null;
+        if (!match.Groups["kind"].Success)
+            return new(core, 0, 0);
+        var seqGroup = match.Groups["seq"].Value;
+        if (seqGroup.Length == 0)
+            return new(core, 1, 0);
+        return int.TryParse(seqGroup, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? new(core, 1, number)
+            : null;
+    }
+
+    public static bool IsUpgrade(string? installedTag, string? candidateTag) =>
+        ParseStableTag(installedTag) is { } current &&
+        ParseStableTag(candidateTag) is { } available &&
+        available.CompareTo(current) > 0;
 
     public async Task<DownloadedMod> GetLatestAsync(CancellationToken token = default)
     {
@@ -23,6 +61,7 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
         var uri = new Uri($"https://api.github.com/repos/{Repository}/releases/latest");
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.UserAgent.ParseAdd("DLSSManager-CSharp");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.TooManyRequests ||
             (response.StatusCode == HttpStatusCode.Forbidden &&
@@ -33,23 +72,25 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
             throw new IOException(GetText("ModDownloadService.UnexpectedRedirectWhileLookingUpTheSM86"));
 
         var release = await response.Content.ReadFromJsonAsync<Release>(cancellationToken: token).ConfigureAwait(false);
-        if (release is not { tag_name: { } tag, assets: { } releaseAssets } || release.draft || release.prerelease ||
-            DllVersionService.Parse(tag.TrimStart('v', 'V')) is null)
+        if (release is not { tag_name: { } rawTag, assets: { } releaseAssets } || release.draft || release.prerelease ||
+            ParseStableTag(rawTag) is null)
             throw new IOException(GetText("ModDownloadService.GitHubDidNotReportAValidStable"));
-        var name = $"dlssg-release-{tag.TrimStart('v', 'V')}-x64.zip";
-        var assets = releaseAssets.Where(a => a.name == name).Take(2).ToArray();
-        if (assets.Length != 1 || assets[0] is not { size: > 0 and <= MaxBytes, digest: { Length: 71 } digest } ||
-            !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) || !digest[7..].All(Uri.IsHexDigit))
+        var tag = rawTag.Trim();
+        var expectedName = $"dlssg-release-{tag.TrimStart('v', 'V')}-x64.zip";
+        var assets = releaseAssets.Where(a => a.name == expectedName).Take(2).ToArray();
+        if (assets.Length == 0)
+            assets = releaseAssets.Where(a => a.name.EndsWith("-x64.zip", StringComparison.OrdinalIgnoreCase) &&
+                a.name == Path.GetFileName(a.name)).Take(2).ToArray();
+        if (assets.Length != 1 || assets[0] is not { size: > 0 and <= MaxBytes } asset)
             throw new IOException(GetText("ModDownloadService.TheSM86ReleaseHasNoUniqueX64"));
 
-        var asset = assets[0];
-        var download = new Uri($"https://github.com/{Repository}/releases/download/{tag}/{name}");
+        var download = new Uri($"https://github.com/{Repository}/releases/download/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(asset.name)}");
         if (!string.Equals(asset.browser_download_url, download.AbsoluteUri, StringComparison.Ordinal))
             throw new IOException(GetText("ModDownloadService.UnexpectedSM86PackageSource"));
 
+        var hash = await ResolveSha256Async(releaseAssets, tag, asset, token).ConfigureAwait(false);
         var root = SafePaths.Root(cacheDirectory);
         Directory.CreateDirectory(root);
-        var hash = digest[7..].ToUpperInvariant();
         var zipPath = SafePaths.Child(root, hash + ".zip");
         if (DurableFiles.Hash(zipPath, token) != hash)
             await DownloadAsync(download, zipPath, asset.size, hash, token).ConfigureAwait(false);
@@ -59,6 +100,45 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
         return package;
     }
 
+    private async Task<string> ResolveSha256Async(Asset[] releaseAssets, string tag, Asset asset, CancellationToken token)
+    {
+        if (asset.digest is { Length: 71 } digest &&
+            digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) &&
+            digest[7..].All(Uri.IsHexDigit))
+            return digest[7..].ToUpperInvariant();
+
+        var sidecarName = asset.name + ".sha256";
+        var sidecars = releaseAssets.Where(a => a.name == sidecarName && a.size is > 0 and <= 4096).Take(2).ToArray();
+        if (sidecars.Length == 1)
+        {
+            var sidecarUri = new Uri($"https://github.com/{Repository}/releases/download/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(sidecarName)}");
+            if (string.Equals(sidecars[0].browser_download_url, sidecarUri.AbsoluteUri, StringComparison.Ordinal))
+            {
+                var text = await ReadSmallTextAsync(sidecarUri, token).ConfigureAwait(false);
+                var tokenHex = text.Trim().Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                if (tokenHex is { Length: 64 } && tokenHex.All(Uri.IsHexDigit))
+                    return tokenHex.ToUpperInvariant();
+            }
+        }
+
+        throw new IOException(GetText("ModDownloadService.TheSM86ReleaseHasNoUniqueX64"));
+    }
+
+    private async Task<string> ReadSmallTextAsync(Uri source, CancellationToken token)
+    {
+        using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (IsRedirect(response.StatusCode) &&
+            response.Headers.Location is { IsAbsoluteUri: true } redirect &&
+            IsReleaseAsset(redirect))
+        {
+            using var redirected = await client.GetAsync(redirect, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            redirected.EnsureSuccessStatusCode();
+            return await redirected.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+        }
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+    }
+
     public DownloadedMod? ReadCached(CancellationToken token)
     {
         var root = SafePaths.Root(cacheDirectory);
@@ -66,7 +146,7 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
         if (!File.Exists(manifest)) return null;
         var release = System.Text.Json.JsonSerializer.Deserialize<CachedRelease>(File.ReadAllText(manifest));
         if (release is not { Hash.Length: 64 } || !release.Hash.All(Uri.IsHexDigit) ||
-            DllVersionService.Parse(release.Tag.TrimStart('v', 'V')) is null)
+            ParseStableTag(release.Tag) is null)
             throw new IOException(GetText("ModDownloadService.InvalidUnlockerCatalogData"));
         var archive = SafePaths.Child(root, release.Hash + ".zip");
         return ExtractPackage(root, archive, release.Tag, release.Hash, token);
@@ -87,7 +167,7 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
         }
         catch
         {
-            Directory.Delete(directory, recursive: true);
+            SafePaths.DeleteDirectory(directory);
             throw;
         }
     }
@@ -98,7 +178,7 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
         try
         {
             using var response = await client.GetAsync(download, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-            if (response.StatusCode is HttpStatusCode.Found or HttpStatusCode.TemporaryRedirect &&
+            if (IsRedirect(response.StatusCode) &&
                 response.Headers.Location is { IsAbsoluteUri: true } redirect &&
                 IsReleaseAsset(redirect))
             {
@@ -111,6 +191,7 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
                 throw new IOException(GetText("ModDownloadService.SM86ArchiveSHAVerificationFailed"));
             token.ThrowIfCancellationRequested();
             SafePaths.RejectLinks(target);
+            SafePaths.ClearReadOnly(target);
             File.Move(temporary, target, overwrite: true);
         }
         finally { File.Delete(temporary); }
@@ -138,8 +219,13 @@ public sealed class ModDownloadService(HttpClient client, string cacheDirectory)
         }
     }
 
+    private static bool IsRedirect(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther or
+            HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+
     private static bool IsReleaseAsset(Uri uri) => uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort &&
-        uri.UserInfo.Length == 0 && uri.IdnHost == "release-assets.githubusercontent.com";
+        uri.UserInfo.Length == 0 &&
+        uri.IdnHost is "release-assets.githubusercontent.com" or "objects.githubusercontent.com";
 
     private static void Extract(string zipPath, string directory, string hash, CancellationToken token)
     {

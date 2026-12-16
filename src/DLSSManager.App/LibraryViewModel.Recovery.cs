@@ -94,7 +94,7 @@ public sealed partial class LibraryViewModel
         FilterBackupGames();
         Notify(nameof(RecoverySummary));
         Notify(nameof(BackupBadge));
-        Notify(nameof(LibraryStorageSummary));
+        NotifyStorageSummary();
     }
 
     private void FilterBackupGames()

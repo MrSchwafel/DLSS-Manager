@@ -113,8 +113,8 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
     private string? modReleaseTag;
     private ModHistoryRow[] modHistory = [];
     private ModHistoryRow? selectedModHistory;
-    private string[] modProxies = [];
-    private string? selectedModProxy;
+    private string[] modProxies = [.. ModPackage.DefaultProxies];
+    private string? selectedModProxy = ModPackage.DefaultProxies[0];
     private TransactionJournal[] pendingJournals = [];
     private TransactionJournal? selectedJournal;
 
@@ -155,9 +155,9 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         RefreshRecovery = new Command(() => RunAsync(RefreshRecoveryAsync), () => active is null);
         RollbackPending = new Command(RollbackPendingAsync, () => active is null && SelectedJournal is not null);
         DownloadMod = new Command(DownloadModAsync, () => active is null);
-        InstallMod = new Command(() => ChangeModAsync("install"), () => CanChangeMod() && modPackageDirectory is not null &&
+        InstallMod = new Command(() => ChangeModAsync("install"), () => CanChangeMod() &&
             SelectedModProxy is not null && NativeFg() is not null);
-        UpdateMod = new Command(() => ChangeModAsync("update"), () => CanChangeMod() && modReleaseTag is not null &&
+        UpdateMod = new Command(() => ChangeModAsync("update"), () => CanChangeMod() &&
             SelectedModProxy is not null && NativeFg() is not null);
         RestoreMod = new Command(() => ChangeModAsync("restore"), () => CanChangeMod() && SelectedModHistory is not null && NativeFg() is not null);
         ResumeModUpdates = new Command(() => RunAsync(ResumeModUpdatesAsync), CanChangeMod);
@@ -280,8 +280,19 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         Status = Message("Cockpit.CheckingGitHubReleases");
         Indeterminate = true;
         var release = await UpdateService.CheckManagerAsync(Http, AppVersion, channel, token);
+        SetAvailableAppUpdate(release);
         Status = release is null ? Message("Library.NoNewerGitHubVersionWasFoundIn", channel) :
-            Message("Library.GitHubReleaseIsAvailableCheckPackageCompatibility", release.Tag);
+            Message("Drivers.AppUpdateAvailable", release.Tag);
+        if (release is not null)
+        {
+            SetTimedToast(Status, "Active", seconds: 12,
+                actionLabel: Message("AppUpdate.InstallNow"),
+                action: InstallAppUpdateAsync);
+        }
+        else
+        {
+            Toast = Status;
+        }
         Percent = 100;
     }
 
@@ -494,7 +505,11 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { Notes = [.. Notes, Message("Library.CouldNotReadTheDLSSdbCache", e.Message)]; }
-        try { await LoadCatalogAsync(await Task.Run(catalog.ReadCached, token), token); }
+        try
+        {
+            await LoadCatalogAsync(await Task.Run(catalog.ReadCached, token), token);
+            await EnforceCatalogCacheLimitAsync(token);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { Notes = [.. Notes, Message("Library.CouldNotReadTheSavedDLLCatalog", e.Message)]; }
         try { await RefreshRecoveryAsync(CancellationToken.None, reportStatus: false); }
@@ -525,8 +540,12 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
 
     private void MatchLibraryFeatures()
     {
-        allGames = allGames.Select(g => g with { Rtx = rtx?.Find(g.Title),
-            Inventory = inventories.GetValueOrDefault(g.Path), ManagedOpti = managedOpti.Contains(g.Path) }).ToArray();
+        allGames = allGames.Select(g =>
+        {
+            var key = NormalizePathKey(g.Path);
+            return g with { Rtx = rtx?.Find(g.Title),
+                Inventory = inventories.GetValueOrDefault(key), ManagedOpti = managedOpti.Contains(key) };
+        }).ToArray();
         FilterLibrary();
     }
 
@@ -564,7 +583,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         SelectedLibraryGame ??= Games.FirstOrDefault();
         PropertyChanged?.Invoke(this, new(nameof(LibraryCount)));
         Notify(nameof(ShowEmptyLibraryFilter));
-        Notify(nameof(LibraryStorageSummary));
+        NotifyStorageSummary();
         Notify(nameof(LibraryBadge));
         Notify(nameof(LibraryHealth));
     }
@@ -658,6 +677,9 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         CatalogEntries = CatalogEntries.Select(entry => entry.LocalPath is null &&
             hashes.TryGetValue((entry.Kind, entry.DllMd5), out var sha256) ? entry with { Sha256 = sha256 } : entry).ToArray();
         Notes = [.. Notes, .. failures.Select(message => (LocalizedText)message)];
+        try { await EnforceCatalogCacheLimitAsync(token); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { Notes = [.. Notes, Message("Catalog.CacheCleanupFailed", e.Message)]; }
         Status = Message("Library.LatestDLLsAvailableLocally", cached.Count, latest.Length) +
             (result.Notice is null ? "" : $" {result.Notice}");
         Percent = 100;
@@ -667,19 +689,29 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
     {
         Status = Message("Library.DownloadingAndVerifyingTheUnlockerRelease");
         Indeterminate = true;
-        await FetchUnlockerAsync(token);
-        Status = Message("Library.UnlockerIsVerifiedAndSelectedForInstallation", modReleaseTag);
+        await RunStepAsync(GetText("Cockpit.UnlockerStepDownload"), null, () => FetchUnlockerAsync(token));
+        Toast = Status = Message("Library.UnlockerIsVerifiedAndSelectedForInstallation", modReleaseTag);
         Percent = 100;
     });
 
     private void SelectModPackage(string directory, string[] proxies, string? tag = null)
     {
+        var previousProxy = SelectedModProxy;
         modPackageDirectory = directory;
         modReleaseTag = tag;
         Notify(nameof(UnlockerCacheLabel));
-        ModProxies = proxies;
-        SelectedModProxy = proxies.FirstOrDefault(p => p.Equals("version.dll", StringComparison.OrdinalIgnoreCase))
-            ?? proxies[0];
+        ModProxies = proxies.Length > 0 ? proxies : [.. ModPackage.DefaultProxies];
+        SelectedModProxy = (previousProxy is not null
+                ? ModProxies.FirstOrDefault(p => p.Equals(previousProxy, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? (SelectedLibraryGame?.Proxy is { Length: > 0 } gameProxy
+                ? ModProxies.FirstOrDefault(p => p.Equals(gameProxy, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? (settings.DefaultProxy is { Length: > 0 } defaultProxy
+                ? ModProxies.FirstOrDefault(p => p.Equals(defaultProxy, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? ModProxies.FirstOrDefault(p => p.Equals("version.dll", StringComparison.OrdinalIgnoreCase))
+            ?? ModProxies[0];
         Notes = [directory];
     }
 
@@ -757,54 +789,120 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         return RunAsync(async token =>
         {
             Indeterminate = true;
-            var service = ManagedMods(RecommendedFrames(allGames.FirstOrDefault(row => SamePath(row.Path, game.Root))?.Title ?? finding.Root.Title));
-            Status = Message("Library.CheckingTheAssociatedUnlockerPackage");
-            var history = await Task.Run(() => service.History(game, exe), token);
-            var tracked = history.FirstOrDefault()?.Mod?.Version;
-            var usePackage = operation is "install" or "update" || (operation == "remove" && tracked is null);
-            ModPackage? package = null;
-            if (usePackage)
+            var exeDirectory = Path.GetDirectoryName(SafePaths.Child(game.Root, exe))!;
+            try
             {
-                if (source is null || proxy is null)
-                    throw new IOException(GetText("Library.SelectTheMatchingUnlockerPackageAndProxy"));
-                package = await Task.Run(() => ModPackage.Read(source, proxy, token), token);
-            }
-
-            var action = operation switch
-            {
-                "remove" => GetText("Library.RemoveUnlocker", tracked?.Display ?? proxy),
-                "restore" => GetText("Library.UnlockerFallback", restore!.Display),
-                "update" => GetText("Library.UnlockerUpdate", tag, proxy),
-                _ => GetText("Library.InstallOrRepairUnlocker", tag ?? "SM86", proxy)
-            };
-            token.ThrowIfCancellationRequested();
-            var description = $"{action}\n\n{finding.Root.Title}\n{Path.Combine(game.Root, exe)}";
-            if (ConfirmationDialog.Show(System.Windows.Application.Current.MainWindow, description, UnlockerName,
-                    System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning,
-                    System.Windows.MessageBoxResult.Cancel) != System.Windows.MessageBoxResult.OK)
-            {
-                Status = Message("Library.Cancelled");
-                return;
-            }
-
-            var id = await Task.Run(() =>
-            {
-                if (operation != "remove") GameScanner.RequireModifiable(game.Root, token);
-                return operation switch
+                var service = ManagedMods(RecommendedFrames(allGames.FirstOrDefault(row => SamePath(row.Path, game.Root))?.Title ?? finding.Root.Title));
+                Status = Message("Library.CheckingTheAssociatedUnlockerPackage");
+                var history = await Task.Run(() => service.History(game, exe), token);
+                var tracked = history.FirstOrDefault()?.Mod?.Version;
+                var usePackage = operation is "install" or "update" || (operation == "remove" && tracked is null);
+                if (usePackage && (source is null || operation == "update"))
                 {
-                    "remove" => service.Remove(game, exe, package, token),
-                    "restore" => service.Restore(game, exe, relativeFg, restore!.Id, token),
-                    _ => service.Install(game, exe, relativeFg, package!, tag ?? "SM86", tag,
-                        newerOnly: operation == "update", token)
+                    Status = Message("Cockpit.CheckingForAStableUnlockerRelease");
+                    await RunStepAsync(GetText("Cockpit.UnlockerStepDownload"), null, () => FetchUnlockerAsync(token));
+                    source = modPackageDirectory;
+                    tag = modReleaseTag;
+                    proxy ??= SelectedModProxy;
+                }
+
+                ModPackage? package = null;
+                if (usePackage)
+                {
+                    if (source is null || proxy is null)
+                        throw new IOException(GetText("Library.SelectTheMatchingUnlockerPackageAndProxy"));
+                    await RunStepAsync(GetText("Cockpit.UnlockerStepPackage"), source,
+                        async () => package = await Task.Run(() => ModPackage.Read(source, proxy, token), token));
+                }
+
+                var overwriteUnmanaged = false;
+                if (operation == "install" && tracked is null && HasUnmanagedSm86Files(exeDirectory))
+                {
+                    if (!Confirm(GetText("Cockpit.OverwriteUnmanagedSm86Title"),
+                            GetText("Cockpit.OverwriteUnmanagedSm86Prompt", exeDirectory, tag ?? "SM86", proxy)))
+                    {
+                        Status = Message("Library.Cancelled");
+                        return;
+                    }
+                    overwriteUnmanaged = true;
+                }
+
+                var action = operation switch
+                {
+                    "remove" => GetText("Library.RemoveUnlocker", tracked?.Display ?? proxy),
+                    "restore" => GetText("Library.UnlockerFallback", restore!.Display),
+                    "update" => GetText("Library.UnlockerUpdate", tag, proxy),
+                    _ => GetText("Library.InstallOrRepairUnlocker", tag ?? "SM86", proxy)
                 };
-            }, token);
-            if (id is not null) await RefreshGameInventoryAsync(finding, exe);
-            ShowModHistory(await Task.Run(() => service.History(game, exe)));
-            Status = id is null
-                ? (operation == "update" ? Message("Library.NoNewerUpdateIsAvailableOrUpdates") : Message("Library.NoApplicableSM86Change"))
-                : (operation == "restore" ? Message("Library.UnlockerFallbackAppliedUpdatesArePausedFor") : Message("Library.UnlockerChangeComplete"));
-            if (id is not null) Notes = [Message("Library.Transaction", id, game.Root)];
-            Percent = 100;
+                token.ThrowIfCancellationRequested();
+                var description = $"{action}\n\n{finding.Root.Title}\n{Path.Combine(game.Root, exe)}";
+                if (!overwriteUnmanaged && ConfirmationDialog.Show(System.Windows.Application.Current.MainWindow, description, UnlockerName,
+                        System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning,
+                        System.Windows.MessageBoxResult.Cancel) != System.Windows.MessageBoxResult.OK)
+                {
+                    Status = Message("Library.Cancelled");
+                    return;
+                }
+
+                var id = await Task.Run(() =>
+                {
+                    SetOperationContext(GetText("Cockpit.UnlockerStepTarget", exeDirectory), exeDirectory);
+                    if (!Directory.Exists(exeDirectory))
+                        throw new OperationStepException(
+                            GetText("Cockpit.UnlockerStepTarget", exeDirectory),
+                            exeDirectory,
+                            new DirectoryNotFoundException(GetText("Cockpit.UnlockerTargetMissing", exeDirectory)));
+
+                    if (operation != "remove")
+                    {
+                        try { GameScanner.RequireModifiable(game.Root, token); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            throw new OperationStepException(GetText("Cockpit.UnlockerStepTarget", game.Root), game.Root, ex);
+                        }
+                    }
+
+                    SetOperationContext(GetText("Cockpit.UnlockerStepCopy", exeDirectory), exeDirectory);
+                    try
+                    {
+                        return operation switch
+                        {
+                            "remove" => service.Remove(game, exe, package, token),
+                            "restore" => service.Restore(game, exe, relativeFg, restore!.Id, token),
+                            _ => service.Install(game, exe, relativeFg, package!, tag ?? "SM86", tag,
+                                newerOnly: operation == "update", token, overwriteUnmanaged)
+                        };
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        throw WrapModOperationError(ex, exeDirectory);
+                    }
+                }, token);
+
+                if (id is not null)
+                {
+                    try { await RefreshGameInventoryAsync(finding, exe); }
+                    catch (Exception refreshError) when (refreshError is IOException or UnauthorizedAccessException)
+                    {
+                        Notes = [.. Notes, $"{GetText("Cockpit.UnlockerStepRefresh")}: {refreshError.Message}"];
+                    }
+                }
+                ShowModHistory(await Task.Run(() => service.History(game, exe)));
+                RefreshModCockpit(force: true);
+                Status = id is null
+                    ? (operation == "update" ? Message("Library.NoNewerUpdateIsAvailableOrUpdates") : Message("Library.NoApplicableSM86Change"))
+                    : (operation == "restore" ? Message("Library.UnlockerFallbackAppliedUpdatesArePausedFor") : Message("Library.UnlockerChangeComplete"));
+                Toast = Status;
+                if (id is not null) Notes = [Message("Library.Transaction", id, game.Root)];
+                Percent = 100;
+            }
+            finally
+            {
+                ClearOperationContext();
+                try { await RefreshRecoveryAsync(CancellationToken.None, reportStatus: false); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
+                RefreshModCockpit(force: true);
+            }
         });
     }
 
@@ -972,7 +1070,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         lastScan = DateTime.Now;
         await WriteSettingsAsync(current => current with { LastScan = lastScan });
         Notify(nameof(LastScanLabel));
-        Notify(nameof(LibraryStorageSummary));
+        NotifyStorageSummary();
         var m = result.Metrics;
         Status = Message("Library.ScanCompleteResultsNewLauncherGames", Findings.Length, added) +
             (excluded == 0 ? "." : Message("Library.ExcludedWithAntiCheat", excluded));
@@ -994,15 +1092,54 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         Percent = 0;
         CommandManager.InvalidateRequerySuggested();
         try { await action(cancellation.Token); }
-        catch (OperationCanceledException) { Status = cancellation.IsCancellationRequested ? Message("Library.Cancelled") : Message("Library.TimeLimitReached"); }
+        catch (OperationCanceledException)
+        {
+            if (cancellation.IsCancellationRequested)
+            {
+                Status = Message("Library.Cancelled");
+            }
+            else
+            {
+                var step = currentOperationStep;
+                Status = string.IsNullOrWhiteSpace(step)
+                    ? Message("Library.TimeLimitReached")
+                    : GetText("Cockpit.UnlockerStepFailed", step, GetText("Library.TimeLimitReached"));
+                Notes = [.. Notes.TakeLast(199), $"{DateTime.Now:HH:mm:ss} · {(step ?? "Timeout")}: {GetText("Library.TimeLimitReached")}"];
+                SetTimedToast(Status, "Warning", seconds: 8);
+            }
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or Win32Exception or HttpRequestException or AggregateException or System.Text.Json.JsonException or System.Security.SecurityException)
-        { Status = Message("Library.OperationFailed", e.Message); }
+        {
+            var (userMessage, technicalLog) = DescribeOperationFailure(e);
+            Notes = [.. Notes.TakeLast(199), technicalLog];
+            Status = userMessage;
+            var needsRecovery = e is AggregateException ||
+                e.InnerException is AggregateException ||
+                userMessage.Contains(GetText("FileTransactions.ARollbackIsPendingForThisInstallation"), StringComparison.OrdinalIgnoreCase);
+            if (needsRecovery)
+            {
+                SetTimedToast(Status, "Error", seconds: 12,
+                    actionLabel: Message("Cockpit.OpenRecovery"),
+                    action: () =>
+                    {
+                        SelectedTab = 2;
+                        return Task.CompletedTask;
+                    });
+            }
+            else
+            {
+                SetTimedToast(Status, "Error", seconds: 10);
+            }
+        }
         finally
         {
+            ClearOperationContext();
             active = null;
             IsScanning = false;
-            Notify(nameof(IsBusy));
             Indeterminate = false;
+            if (Percent < 100) Percent = 0;
+            Notify(nameof(IsBusy));
+            NotifyUnlockerCard();
             CommandManager.InvalidateRequerySuggested();
         }
     }

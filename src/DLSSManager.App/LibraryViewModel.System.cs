@@ -48,6 +48,9 @@ public sealed partial class LibraryViewModel
     private LocalizedText driverStatus = Message("Drivers.Checking");
     private string driverColor = "#AEB8C9";
     private LocalizedText appUpdateLabel = "";
+    private ReleaseCandidate? availableAppUpdate;
+    private bool isAppUpdating;
+    private int? appUpdatePercent;
     private bool refreshingSystem;
     private bool driverCurrent;
     private DriverUpdateInfo? availableDriver;
@@ -87,6 +90,18 @@ public sealed partial class LibraryViewModel
     public LocalizedText DriverStatus { get => driverStatus; private set => Set(ref driverStatus, value); }
     public string DriverColor { get => driverColor; private set => Set(ref driverColor, value); }
     public LocalizedText AppUpdateLabel { get => appUpdateLabel; private set => Set(ref appUpdateLabel, value); }
+    public bool HasAppUpdate => availableAppUpdate is not null;
+    public bool ShowAppUpdateErrorLabel => !HasAppUpdate && AppUpdateLabel.Length > 0;
+    public string AppUpdateButtonLabel => availableAppUpdate is not { } release ? "" :
+        isAppUpdating
+            ? appUpdatePercent is { } p
+                ? GetText("AppUpdate.DownloadingButton", release.Tag, p)
+                : GetText("AppUpdate.InstallingButton", release.Tag)
+            : GetText("AppUpdate.InstallButton", release.Tag);
+    public string AppUpdateToolTip => availableAppUpdate is not { } release ? "" :
+        release.HasDownloadablePackage
+            ? GetText("AppUpdate.InstallToolTip", release.Tag)
+            : GetText("AppUpdate.OpenReleasePageToolTip", release.Tag);
 
     public DriverUiState DriverState
     {
@@ -243,6 +258,7 @@ public sealed partial class LibraryViewModel
 
     public bool SilentDriverInstall => settings.SilentDriverInstall;
     public bool DeleteDriverInstallerAfterInstall => settings.DeleteDriverInstallerAfterInstall;
+    public bool RemoveNvidiaAppDesktopShortcutAfterInstall => settings.RemoveNvidiaAppDesktopShortcutAfterInstall;
     public bool TranslateDriverSummaries => CanTranslateDriverSummaries && settings.TranslateDriverSummaries;
     private readonly SemaphoreSlim settingsWriteGate = new(1, 1);
     private DriverTooltipStyle? pendingDriverTooltipStyle;
@@ -316,10 +332,12 @@ public sealed partial class LibraryViewModel
     public ICommand OpenPreviousDriverArchive { get; private set; } = null!;
     public ICommand ToggleSilentDriverInstall { get; private set; } = null!;
     public ICommand ToggleDeleteDriverInstallerAfterInstall { get; private set; } = null!;
+    public ICommand ToggleRemoveNvidiaAppDesktopShortcutAfterInstall { get; private set; } = null!;
     public ICommand ToggleTranslateDriverSummaries { get; private set; } = null!;
     public ICommand SaveGoogleTranslateApiKey { get; private set; } = null!;
     public ICommand SaveHotfixSourceSettings { get; private set; } = null!;
     public ICommand ClearDriverCache { get; private set; } = null!;
+    public ICommand InstallAppUpdate { get; private set; } = null!;
 
     public RollbackMenuEntry[] RollbackMenuItems
     {
@@ -425,6 +443,9 @@ public sealed partial class LibraryViewModel
         ToggleDeleteDriverInstallerAfterInstall = new Command(
             () => RunAsync(t => SaveSettingsAsync(settings with { DeleteDriverInstallerAfterInstall = !DeleteDriverInstallerAfterInstall }, t)),
             () => !IsBusy);
+        ToggleRemoveNvidiaAppDesktopShortcutAfterInstall = new Command(
+            () => RunAsync(t => SaveSettingsAsync(settings with { RemoveNvidiaAppDesktopShortcutAfterInstall = !RemoveNvidiaAppDesktopShortcutAfterInstall }, t)),
+            () => !IsBusy);
         ToggleTranslateDriverSummaries = new Command(
             () => RunAsync(t => SaveSettingsAsync(settings with { TranslateDriverSummaries = !TranslateDriverSummaries }, t)),
             () => !IsBusy && CanTranslateDriverSummaries);
@@ -447,6 +468,9 @@ public sealed partial class LibraryViewModel
         ClearDriverCache = new Command(
             ClearDriverCacheAsync,
             () => driverCacheBytes > 0 && !IsAnyDriverBusy);
+        InstallAppUpdate = new Command(
+            InstallAppUpdateAsync,
+            () => availableAppUpdate is not null && !IsBusy && !isAppUpdating);
     }
 
     private void NotifyDriverUi()
@@ -824,6 +848,10 @@ public sealed partial class LibraryViewModel
             return;
         }
 
+        var desktopShortcutsBefore = settings.RemoveNvidiaAppDesktopShortcutAfterInstall
+            ? await Task.Run(() => NvidiaDriverService.SnapshotNvidiaAppDesktopShortcuts())
+            : null;
+
         var silent = SilentDriverInstall && !forceInteractive;
         if (!silent)
         {
@@ -837,7 +865,7 @@ public sealed partial class LibraryViewModel
                 var process = Process.Start(startInfo);
                 SetTimedToast(Message("Drivers.NVIDIADriverInstallerStarted"), "Success", 5);
                 if (process is not null)
-                    _ = ObserveInteractiveInstallAsync(process, update);
+                    _ = ObserveInteractiveInstallAsync(process, update, desktopShortcutsBefore);
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
@@ -889,6 +917,7 @@ public sealed partial class LibraryViewModel
 
         if (exitCode == 0)
         {
+            await CleanupNewNvidiaAppDesktopShortcutsAsync(desktopShortcutsBefore);
             var cleaned = await Task.Run(() => DriverService.CleanupAfterInstall(
                 update, detectedGeForce?.Version, settings.DeleteDriverInstallerAfterInstall));
             await RefreshDriverCacheSizeAsync();
@@ -902,6 +931,7 @@ public sealed partial class LibraryViewModel
         }
         else if (exitCode == 1)
         {
+            await CleanupNewNvidiaAppDesktopShortcutsAsync(desktopShortcutsBefore);
             var cleaned = await Task.Run(() => DriverService.CleanupAfterInstall(
                 update, detectedGeForce?.Version, settings.DeleteDriverInstallerAfterInstall));
             await RefreshDriverCacheSizeAsync();
@@ -933,7 +963,7 @@ public sealed partial class LibraryViewModel
         }
     }
 
-    private async Task ObserveInteractiveInstallAsync(Process process, DriverUpdateInfo update)
+    private async Task ObserveInteractiveInstallAsync(Process process, DriverUpdateInfo update, IReadOnlySet<string>? desktopShortcutsBefore)
     {
         try
         {
@@ -943,6 +973,7 @@ public sealed partial class LibraryViewModel
             }
 
             await RefreshDetectedGpuAsync(CancellationToken.None);
+            await CleanupNewNvidiaAppDesktopShortcutsAsync(desktopShortcutsBefore);
             if (detectedGeForce?.Version >= update.ParsedVersion)
             {
                 var cleaned = await Task.Run(() => DriverService.CleanupAfterInstall(
@@ -1288,6 +1319,10 @@ public sealed partial class LibraryViewModel
             return;
         }
 
+        var desktopShortcutsBefore = settings.RemoveNvidiaAppDesktopShortcutAfterInstall
+            ? await Task.Run(() => NvidiaDriverService.SnapshotNvidiaAppDesktopShortcuts())
+            : null;
+
         var silent = SilentDriverInstall && !forceInteractive;
         if (!silent)
         {
@@ -1306,7 +1341,7 @@ public sealed partial class LibraryViewModel
                     "Success",
                     cleanInstall ? 9 : 6);
                 if (process is not null)
-                    _ = ObserveInteractiveDowngradeAsync(process, target, isExternalLocalFile);
+                    _ = ObserveInteractiveDowngradeAsync(process, target, isExternalLocalFile, desktopShortcutsBefore);
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
@@ -1367,6 +1402,7 @@ public sealed partial class LibraryViewModel
 
         if (exitCode == 0)
         {
+            await CleanupNewNvidiaAppDesktopShortcutsAsync(desktopShortcutsBefore);
             if (!isExternalLocalFile)
                 await FinalizeCompletedDowngradeAsync(target);
             await RefreshDriverAsync();
@@ -1375,6 +1411,7 @@ public sealed partial class LibraryViewModel
         }
         else if (exitCode == 1)
         {
+            await CleanupNewNvidiaAppDesktopShortcutsAsync(desktopShortcutsBefore);
             if (!isExternalLocalFile)
                 await FinalizeCompletedDowngradeAsync(target);
             DriverColor = "#F7C56C";
@@ -1415,7 +1452,7 @@ public sealed partial class LibraryViewModel
         await RefreshDriverCacheSizeAsync();
     }
 
-    private async Task ObserveInteractiveDowngradeAsync(Process process, DriverUpdateInfo target, bool isExternalLocalFile)
+    private async Task ObserveInteractiveDowngradeAsync(Process process, DriverUpdateInfo target, bool isExternalLocalFile, IReadOnlySet<string>? desktopShortcutsBefore)
     {
         try
         {
@@ -1425,6 +1462,7 @@ public sealed partial class LibraryViewModel
             }
 
             await RefreshDetectedGpuAsync(CancellationToken.None);
+            await CleanupNewNvidiaAppDesktopShortcutsAsync(desktopShortcutsBefore);
             if (detectedGeForce?.Version == target.ParsedVersion)
             {
                 if (!isExternalLocalFile)
@@ -1436,6 +1474,44 @@ public sealed partial class LibraryViewModel
         catch (Exception e) when (e is InvalidOperationException or Win32Exception or IOException or UnauthorizedAccessException)
         {
             Notes = [.. Notes, Message("Drivers.DriverStatusCheckAfterDowngrade", e.Message)];
+        }
+    }
+
+    private async Task CleanupNewNvidiaAppDesktopShortcutsAsync(IReadOnlySet<string>? desktopShortcutsBefore)
+    {
+        if (!settings.RemoveNvidiaAppDesktopShortcutAfterInstall || desktopShortcutsBefore is null)
+            return;
+
+        var result = await Task.Run(() => NvidiaDriverService.CleanupNewNvidiaAppDesktopShortcuts(desktopShortcutsBefore));
+        if (result.ElevatedRequiredPaths.Length == 0)
+            return;
+
+        try
+        {
+            var quotedPaths = string.Join(" ", result.ElevatedRequiredPaths
+                .Where(p => p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && !p.Contains('"'))
+                .Select(p => $"\"{p}\""));
+            if (string.IsNullOrWhiteSpace(quotedPaths))
+                return;
+
+            var startInfo = new ProcessStartInfo("cmd.exe", $"/c del /f /q {quotedPaths}")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+                CreateNoWindow = true
+            };
+            using var proc = Process.Start(startInfo);
+            if (proc is not null)
+                await proc.WaitForExitAsync();
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+        {
+            // User cancelled UAC for Public Desktop shortcut removal — leave silently.
+        }
+        catch (Exception e) when (e is Win32Exception or IOException or InvalidOperationException)
+        {
+            Notes = [.. Notes, e.Message];
         }
     }
 
@@ -1463,14 +1539,99 @@ public sealed partial class LibraryViewModel
     private static string BuildDriverToolTip(string headline, string? summary) =>
         string.IsNullOrWhiteSpace(summary) ? headline : $"{headline}\n\n{summary}";
 
+    private void NotifyAppUpdateUi()
+    {
+        Notify(nameof(HasAppUpdate));
+        Notify(nameof(ShowAppUpdateErrorLabel));
+        Notify(nameof(AppUpdateButtonLabel));
+        Notify(nameof(AppUpdateToolTip));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void SetAvailableAppUpdate(ReleaseCandidate? release)
+    {
+        availableAppUpdate = release;
+        AppUpdateLabel = release is null ? "" : Message("Drivers.AppUpdateAvailable", release.Tag);
+        NotifyAppUpdateUi();
+    }
+
+    private Task InstallAppUpdateAsync()
+    {
+        if (availableAppUpdate is not { } release) return Task.CompletedTask;
+        if (!release.HasDownloadablePackage)
+        {
+            var url = release.ReleasePageUrl?.AbsoluteUri ?? $"{ProjectUrl}/releases";
+            return RunAsync(_ => OpenShell(url));
+        }
+
+        if (!Confirm(GetText("AppUpdate.ConfirmTitle"), GetText("AppUpdate.ConfirmInstall", release.Tag)))
+            return Task.CompletedTask;
+
+        return RunAsync(async token =>
+        {
+            isAppUpdating = true;
+            appUpdatePercent = 0;
+            NotifyAppUpdateUi();
+            var stagingRoot = Path.Combine(DataFolders.AppCache, "app-updates");
+            try
+            {
+                var currentExe = Environment.ProcessPath ?? "";
+                var progress = new Progress<AppUpdateProgress>(p =>
+                {
+                    if (active?.Token != token || token.IsCancellationRequested) return;
+                    appUpdatePercent = p.Percent ?? 0;
+                    Percent = p.Percent ?? 0;
+                    Status = Message("AppUpdate.Downloading", release.Tag, appUpdatePercent.Value);
+                    Notify(nameof(AppUpdateButtonLabel));
+                });
+                Status = Message("AppUpdate.Downloading", release.Tag, 0);
+                SetPinnedToast(Status, "Active");
+                var staged = await UpdateService.DownloadAndStageUpdateAsync(Http, release, stagingRoot, progress, token);
+
+                appUpdatePercent = null;
+                Indeterminate = true;
+                Status = Message("AppUpdate.Installing", release.Tag);
+                SetPinnedToast(Status, "Active");
+                Notify(nameof(AppUpdateButtonLabel));
+
+                await Task.Run(() => UpdateService.ApplyStagedUpdate(staged, currentExe), token);
+
+                var restartArgs = Environment.GetCommandLineArgs().Skip(1)
+                    .Where(a => a.Equals("--portable", StringComparison.OrdinalIgnoreCase)).ToArray();
+                var startInfo = new ProcessStartInfo(currentExe)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(currentExe) ?? ""
+                };
+                foreach (var arg in restartArgs) startInfo.ArgumentList.Add(arg);
+
+                if (Application.Current is App app)
+                    app.ReleaseSingleInstanceForRestart();
+
+                Process.Start(startInfo);
+                Application.Current.Shutdown(0);
+            }
+            finally
+            {
+                isAppUpdating = false;
+                appUpdatePercent = null;
+                NotifyAppUpdateUi();
+            }
+        });
+    }
+
     private async Task RefreshManagerReleaseAsync()
     {
         try
         {
             var release = await UpdateService.CheckManagerAsync(Http, AppVersion, ReleaseChannel.Stable);
-            AppUpdateLabel = release is null ? "" : Message("Drivers.AppUpdateAvailable", release.Tag);
+            SetAvailableAppUpdate(release);
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or JsonException)
-        { AppUpdateLabel = Message("Drivers.AppUpdateCheckFailed"); }
+        {
+            availableAppUpdate = null;
+            AppUpdateLabel = Message("Drivers.AppUpdateCheckFailed");
+            NotifyAppUpdateUi();
+        }
     }
 }

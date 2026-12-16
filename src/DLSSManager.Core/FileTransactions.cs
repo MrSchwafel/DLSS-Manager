@@ -122,7 +122,11 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
         }
         catch
         {
-            foreach (var file in Directory.EnumerateFiles(folder)) File.Delete(file);
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                SafePaths.ClearReadOnly(file);
+                File.Delete(file);
+            }
             Directory.Delete(folder);
             throw;
         }
@@ -363,27 +367,52 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
     private void Restore(Installation installation, string folder, TransactionJournal journal)
     {
         var preserved = new HashSet<int>();
+        var missingOriginal = new HashSet<int>();
         // Preflight the whole rollback before modifying any target.
         for (var i = 0; i < journal.Armed; i++)
         {
             var entry = journal.Entries[i];
             var current = DurableFiles.Hash(SafePaths.Child(installation.Root, entry.Path));
-            if (current != entry.Before && current != entry.After)
+            var incomplete = journal.State is TransactionState.Applying or TransactionState.RollingBack;
+            var missingDuringIncomplete = current is null && incomplete;
+            if (current != entry.Before && current != entry.After && !missingDuringIncomplete)
             {
                 if (journal.Component == "OptiScaler" && journal.State != TransactionState.Applying && entry.Before is null &&
                     Path.GetFileName(entry.Path).Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
                     preserved.Add(i);
                 else throw new IOException(GetText("FileTransactions.AnExternalChangeIsBlockingRollback", entry.Path));
             }
-            if (entry.Before is not null) RequireHash(Asset(folder, i, "original"), entry.Before);
+            if (entry.Before is not null)
+            {
+                var originalPath = Asset(folder, i, "original");
+                if (journal.Mod is not null && incomplete && SafePaths.Attributes(originalPath) is null)
+                    missingOriginal.Add(i);
+                else
+                    RequireHash(originalPath, entry.Before);
+            }
         }
         Save(folder, journal with { State = TransactionState.RollingBack });
         for (var i = journal.Armed - 1; i >= 0; i--)
         {
             var entry = journal.Entries[i];
             var target = SafePaths.Child(installation.Root, entry.Path);
-            if (!preserved.Contains(i) && DurableFiles.Hash(target) != entry.Before)
-                Exchange(installation, folder, i, target, entry.After, entry.Before, "original");
+            var current = DurableFiles.Hash(target);
+            if (!preserved.Contains(i) && current != entry.Before)
+            {
+                if (missingOriginal.Contains(i))
+                {
+                    if (current is not null && current == entry.After)
+                    {
+                        guard.RequireClosed(installation);
+                        SafePaths.ClearReadOnly(target);
+                        File.Delete(target);
+                    }
+                }
+                else
+                {
+                    Exchange(installation, folder, i, target, current, entry.Before, "original");
+                }
+            }
             var staged = StagePath(folder, target);
             if (DurableFiles.Hash(staged) is { } hash)
             {
@@ -425,13 +454,23 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
             }
             if (SafePaths.Attributes(staged) is null)
             {
-                // A cancelled copy must leave no partial staged file for the rollback.
+                // Any failed or cancelled copy must leave no partial staged file that would block rollback.
                 try { CopyVerified(Asset(folder, index, assetKind), staged, desired, token); }
-                catch (OperationCanceledException) { File.Delete(staged); throw; }
+                catch
+                {
+                    try
+                    {
+                        SafePaths.ClearReadOnly(staged);
+                        File.Delete(staged);
+                    }
+                    catch { }
+                    throw;
+                }
             }
         }
         if (desired is not null) guard.RequireClosed(installation);
         RequireHash(target, expected);
+        if (expected is not null) SafePaths.ClearReadOnly(target);
         if (desired is null) File.Delete(target);
         else if (expected is null) File.Move(staged, target);
         else File.Replace(staged, target, null);

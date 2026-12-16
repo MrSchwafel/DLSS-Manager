@@ -116,7 +116,7 @@ public sealed partial class LibraryViewModel
         foreach (var row in rows.DistinctBy(r => r.Path, StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
-            var game = inventories.GetValueOrDefault(row.Path) ?? row.Inventory!;
+            var game = inventories.GetValueOrDefault(NormalizePathKey(row.Path)) ?? row.Inventory!;
             var candidates = UpdateCandidates(game).ToArray();
             if (candidates.Length == 0 || ExecutableFor(game) is null) continue;
             await TryAutoUpdateAsync(row.Title, result, token, async () =>
@@ -241,6 +241,7 @@ public sealed partial class LibraryViewModel
     }
 
     private static bool NewerRelease(string current, string? candidate) =>
+        ModDownloadService.IsUpgrade(current, candidate) ||
         DllVersionService.IsUpgrade(current.TrimStart('v', 'V'), candidate?.TrimStart('v', 'V'));
 
     private static async Task TryAutoUpdateAsync(string label, AutoUpdateResult result, CancellationToken token, Func<Task> action)

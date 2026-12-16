@@ -21,10 +21,10 @@ public static class DllDetectionService
 
     private static readonly HashSet<string> ModBinaries = new(StringComparer.OrdinalIgnoreCase)
     {
-        "sm86_backend.dll", "fg_kernels.dll", "sr_kernels.dll", "xefg_kernels.dll"
+        "sm86_backend.dll", "fg_kernels.dll", "sr_kernels.dll", "rr_kernels.dll", "xefg_kernels.dll"
     };
 
-    internal static bool IsProxy(string fileName) => Proxies.Contains(fileName);
+    public static bool IsProxy(string fileName) => Proxies.Contains(fileName);
     public static string? UpscalerKind(string fileName) => NativeNames.GetValueOrDefault(fileName);
 
     internal static string? Classify(string name, bool modComponent)

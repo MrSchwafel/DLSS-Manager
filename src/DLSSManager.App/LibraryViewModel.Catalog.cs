@@ -1,7 +1,9 @@
 using static DLSSManager.Core.LocalizationService;
 using DLSSManager.Core;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 
 namespace DLSSManager.App;
 
@@ -9,6 +11,104 @@ public sealed partial class LibraryViewModel
 {
     private string catalogFilter = "All";
     private string catalogSearch = "";
+    private long catalogCacheBytes;
+    private string maxLocalCatalogSizeMbText = CatalogCacheService.DefaultMaxSizeMb.ToString();
+
+    public string MaxLocalCatalogSizeMbText
+    {
+        get => maxLocalCatalogSizeMbText;
+        set => Set(ref maxLocalCatalogSizeMbText, value);
+    }
+
+    public int MaxLocalCatalogSizeMb => settings.MaxLocalCatalogSizeMb <= 0
+        ? 0
+        : Math.Clamp(settings.MaxLocalCatalogSizeMb, CatalogCacheService.MinMaxSizeMb, CatalogCacheService.MaxMaxSizeMb);
+
+    public string CatalogCacheSummary => MaxLocalCatalogSizeMb == 0
+        ? GetText("Catalog.CacheSizeUnlimited", catalogCacheBytes / 1048576d)
+        : GetText("Catalog.CacheSizeWithLimit", catalogCacheBytes / 1048576d, MaxLocalCatalogSizeMb);
+
+    public string ClearCatalogCacheLabel => GetText("Catalog.ClearCatalogCacheMB", catalogCacheBytes / 1048576d);
+
+    public ICommand SaveCatalogLimit { get; private set; } = null!;
+    public ICommand ClearCatalogCache { get; private set; } = null!;
+
+    private void InitializeCatalogCacheCommands()
+    {
+        SaveCatalogLimit = new Command(() => RunAsync(async token =>
+        {
+            if (!int.TryParse(MaxLocalCatalogSizeMbText.Trim(), out var mb) ||
+                (mb != 0 && (mb < CatalogCacheService.MinMaxSizeMb || mb > CatalogCacheService.MaxMaxSizeMb)))
+                throw new ArgumentException(GetText("Catalog.EnterACatalogLimitBetweenAndMb",
+                    CatalogCacheService.MinMaxSizeMb, CatalogCacheService.MaxMaxSizeMb));
+            await SaveSettingsAsync(settings with { MaxLocalCatalogSizeMb = mb }, token);
+            MaxLocalCatalogSizeMbText = mb.ToString();
+            var cleanup = await EnforceCatalogCacheLimitAsync(token);
+            Toast = Status = cleanup.FreedBytes > 0
+                ? Message("Catalog.CacheCleanedFreedMB", cleanup.FreedBytes / 1048576d)
+                : Message("Catalog.SavedCatalogLimit");
+        }), () => !IsBusy);
+
+        ClearCatalogCache = new Command(() => RunAsync(async token =>
+        {
+            var result = await Task.Run(() => CatalogCacheService.ClearRedownloadableCache(
+                Path.Combine(storage, "Katalog"),
+                activeUnlockerDirectory: modPackageDirectory,
+                protectedDllPaths: PinnedBatchDllPaths(),
+                token: token), token);
+            catalogCacheBytes = result.RemainingBytes;
+            NotifyCatalogCacheUi();
+            await LoadCatalogAsync(onlineCatalog, token);
+            Toast = Status = result.RemovedItems == 0
+                ? Message("Catalog.CacheAlreadyClean")
+                : Message("Catalog.CacheCleanedFreedMB", result.FreedBytes / 1048576d);
+        }), () => !IsBusy && catalogCacheBytes > 0);
+    }
+
+    private string[] PinnedBatchDllPaths()
+    {
+        var targets = settings.BatchTargets;
+        if (targets is not { Length: > 0 }) return [];
+        var downloader = Downloader();
+        return CatalogEntries
+            .Where(entry => entry.LocalPath is null && targets.Any(t =>
+                t.Kind == entry.Kind && t.Version == entry.Version && t.CatalogHash == CatalogIdentity(entry)))
+            .Select(downloader.CachedPath)
+            .OfType<string>()
+            .ToArray();
+    }
+
+    private void NotifyCatalogCacheUi()
+    {
+        Notify(nameof(MaxLocalCatalogSizeMb));
+        Notify(nameof(CatalogCacheSummary));
+        Notify(nameof(ClearCatalogCacheLabel));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private async Task<CatalogCleanupResult> EnforceCatalogCacheLimitAsync(CancellationToken token)
+    {
+        var catalogRoot = Path.Combine(storage, "Katalog");
+        var limitBytes = MaxLocalCatalogSizeMb <= 0 ? 0L : MaxLocalCatalogSizeMb * 1024L * 1024L;
+        var protectedPaths = PinnedBatchDllPaths();
+        var result = await Task.Run(() => CatalogCacheService.EnforceLimit(
+            catalogRoot,
+            limitBytes,
+            activeUnlockerDirectory: modPackageDirectory,
+            protectedDllPaths: protectedPaths,
+            token: token,
+            maxDllVersionsPerKind: CatalogCacheService.DefaultMaxDllVersionsPerKind,
+            catalogEntries: onlineCatalog), token);
+        catalogCacheBytes = result.RemainingBytes;
+        if (result.RemovedItems > 0 && CatalogEntries.Length > 0)
+        {
+            var downloader = Downloader();
+            CatalogEntries = CatalogEntries.Select(entry => entry.LocalPath is null && entry.Sha256 is not null &&
+                downloader.CachedPath(entry) is null ? entry with { Sha256 = null } : entry).ToArray();
+        }
+        NotifyCatalogCacheUi();
+        return result;
+    }
 
     public string CatalogFilter
     {
@@ -136,6 +236,9 @@ public sealed partial class LibraryViewModel
             if (cached.Count > 0)
                 CatalogEntries = CatalogEntries.Select(entry => cached.GetValueOrDefault(entry, entry)).ToArray();
             Notes = [.. notes.Select(message => (LocalizedText)message)];
+            try { await EnforceCatalogCacheLimitAsync(CancellationToken.None); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { Notes = [.. Notes, Message("Catalog.CacheCleanupFailed", e.Message)]; }
         }
     });
 }
