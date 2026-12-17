@@ -1,5 +1,6 @@
 using static DLSSManager.Core.LocalizationService;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace DLSSManager.Core;
@@ -17,6 +18,38 @@ public sealed class GameRunningException(string message) : IOException(message);
 
 public sealed class WindowsInstallationGuard : IInstallationGuard
 {
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, char[] buffer, ref int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    private static string? TryGetProcessImagePath(int processId)
+    {
+        var handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var buffer = System.Buffers.ArrayPool<char>.Shared.Rent(1024);
+            try
+            {
+                var length = buffer.Length;
+                return QueryFullProcessImageNameW(handle, 0, buffer, ref length) && length > 0
+                    ? new string(buffer, 0, length)
+                    : null;
+            }
+            finally { System.Buffers.ArrayPool<char>.Shared.Return(buffer); }
+        }
+        finally { CloseHandle(handle); }
+    }
+
     public void RequireClosed(Installation installation)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
@@ -39,15 +72,13 @@ public sealed class WindowsInstallationGuard : IInstallationGuard
                 {
                     if (names.Contains(process.ProcessName))
                         throw new GameRunningException(GetText("FileTransactions.TheGameOrAProcessWithThe"));
-                    var executable = process.MainModule?.FileName;
+                    var executable = TryGetProcessImagePath(process.Id);
                     if (executable is not null && SafePaths.Contains(installation.Root, executable))
                         throw new GameRunningException(GetText("FileTransactions.AProcessFromTheInstallationFolderIs"));
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                catch (InvalidOperationException)
                 {
-                    // A named game process is blocked above even if its executable path is unreadable.
-                    if (ex is System.ComponentModel.Win32Exception { NativeErrorCode: not (5 or 299 or 87) })
-                        throw new IOException(GetText("FileTransactions.CouldNotCheckProcessState"), ex);
+                    // Process exited between enumeration and inspection.
                 }
             }
         }
@@ -80,6 +111,7 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
         guard.RequireClosed(installation);
 
         var entries = new List<TransactionEntry>();
+        var payloadSources = new string?[changes.Count];
         var missingDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var id = Guid.NewGuid();
@@ -105,9 +137,23 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
                 var after = NormalizeHash(change.PayloadSha256);
                 if ((change.Payload is null) != (after is null) || before == after)
                     throw new IOException(GetText("FileTransactions.TheFileOperationPlanContainsAnEmpty"));
-                RequireHash(target, before);
-                if (before is not null) CopyVerified(target, Asset(folder, i, "original"), before, token);
-                if (after is not null) CopyVerified(Path.GetFullPath(change.Payload!), Asset(folder, i, "payload"), after, token);
+                if (before is not null)
+                {
+                    // Back up the original file while simultaneously verifying its expected SHA-256 in one pass.
+                    CopyVerified(target, Asset(folder, i, "original"), before, token);
+                }
+                else
+                {
+                    RequireHash(target, null);
+                }
+                if (after is not null)
+                {
+                    var payloadPath = Path.GetFullPath(change.Payload!);
+                    SafePaths.RejectLinks(payloadPath);
+                    if (SafePaths.Attributes(payloadPath) is null)
+                        throw new IOException(GetText("FileTransactions.FileStateDoesNotMatchThePlan", payloadPath));
+                    payloadSources[i] = payloadPath;
+                }
                 entries.Add(new(change.RelativePath, before, after));
             }
             if (missingDirectories.Overlaps(targets))
@@ -145,7 +191,7 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
                 var target = SafePaths.Child(root, entry.Path);
                 journal = journal with { Armed = i + 1 };
                 Save(folder, journal);
-                Exchange(installation, folder, i, target, entry.Before, entry.After, "payload", token);
+                Exchange(installation, folder, i, target, entry.Before, entry.After, "payload", token, payloadSources[i]);
             }
             Save(folder, journal with { State = TransactionState.Committed });
         }
@@ -343,22 +389,22 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
             (journal.SchemaVersion == 3) != (journal.Mod is not null) ||
             journal.Id.ToString("N") != Path.GetFileName(folder) || !Path.IsPathFullyQualified(journal.Root) ||
             journal.Armed < 0 || journal.Armed > journal.Entries.Length || !Enum.IsDefined(journal.State) ||
-            journal.Entries.Select(x => SafePaths.Child(journal.Root, x.Path))
+            journal.Entries.Select(x => SafePaths.ResolveChildPath(journal.Root, x.Path))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count() != journal.Entries.Length)
             throw new InvalidDataException(GetText("FileTransactions.InvalidTransactionJournal"));
 
         if (journal.Mod is { } mod &&
             (string.IsNullOrWhiteSpace(mod.Slot) || (mod.Slot != "." && !SafePaths.Contains(journal.Root,
-                SafePaths.Child(journal.Root, mod.Slot)))))
+                SafePaths.ResolveChildPath(journal.Root, mod.Slot)))))
             throw new InvalidDataException(GetText("FileTransactions.InvalidSM86TargetFolderInTheJournal"));
         var directories = journal.CreatedDirectories ?? [];
         if (directories.Length > 0 && journal.SchemaVersion == 1 ||
             directories.Distinct(StringComparer.OrdinalIgnoreCase).Count() != directories.Length ||
             directories.Any(directory =>
             {
-                var path = SafePaths.Child(journal.Root, directory);
+                var path = SafePaths.ResolveChildPath(journal.Root, directory);
                 return !journal.Entries.Any(entry => entry.Before is null && entry.After is not null &&
-                    SafePaths.Contains(path, Path.GetDirectoryName(SafePaths.Child(journal.Root, entry.Path))!));
+                    SafePaths.Contains(path, Path.GetDirectoryName(SafePaths.ResolveChildPath(journal.Root, entry.Path))!));
             }))
             throw new InvalidDataException(GetText("FileTransactions.InvalidTransactionFoldersInTheJournal"));
         return journal;
@@ -435,7 +481,7 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
     }
 
     private void Exchange(Installation installation, string folder, int index, string target,
-        string? expected, string? desired, string assetKind, CancellationToken token = default)
+        string? expected, string? desired, string assetKind, CancellationToken token = default, string? directSource = null)
     {
         guard.RequireClosed(installation);
         // Stage beside the target for same-volume atomic rename. Its name is derived from the journal.
@@ -445,23 +491,23 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
             if (SafePaths.Attributes(staged) is not null)
             {
                 // A restart can leave either a prepared payload or a prepared original.
-                var hash = DurableFiles.Hash(staged);
+                var hash = DurableFiles.Hash(staged, token);
                 if (hash != desired)
                 {
                     if (hash != expected) throw new IOException(GetText("FileTransactions.UnknownStagingFile", staged));
-                    File.Delete(staged);
+                    DurableFiles.RetryTransient(staged, () => File.Delete(staged), token);
                 }
             }
             if (SafePaths.Attributes(staged) is null)
             {
                 // Any failed or cancelled copy must leave no partial staged file that would block rollback.
-                try { CopyVerified(Asset(folder, index, assetKind), staged, desired, token); }
+                try { CopyVerified(directSource ?? Asset(folder, index, assetKind), staged, desired, token); }
                 catch
                 {
                     try
                     {
                         SafePaths.ClearReadOnly(staged);
-                        File.Delete(staged);
+                        if (File.Exists(staged)) File.Delete(staged);
                     }
                     catch { }
                     throw;
@@ -469,12 +515,22 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
             }
         }
         if (desired is not null) guard.RequireClosed(installation);
-        RequireHash(target, expected);
-        if (expected is not null) SafePaths.ClearReadOnly(target);
-        if (desired is null) File.Delete(target);
-        else if (expected is null) File.Move(staged, target);
-        else File.Replace(staged, target, null);
-        RequireHash(target, desired);
+        if (expected is null)
+        {
+            if (SafePaths.Attributes(target) is not null)
+                throw new IOException(GetText("FileTransactions.FileStateDoesNotMatchThePlan", target));
+        }
+        else
+        {
+            RequireHash(target, expected);
+            SafePaths.ClearReadOnly(target);
+        }
+        if (desired is null)
+            DurableFiles.RetryTransient(target, () => File.Delete(target), token);
+        else if (expected is null)
+            DurableFiles.RetryTransient(target, () => File.Move(staged, target), token);
+        else
+            DurableFiles.RetryTransient(target, () => File.Replace(staged, target, null), token);
     }
 
     private static string StagePath(string folder, string target) =>
@@ -486,9 +542,12 @@ public sealed class FileTransactions(string journalStorage, IInstallationGuard g
 
     private static void CopyVerified(string source, string target, string hash, CancellationToken token)
     {
-        DurableFiles.Copy(source, target, token);
-        if (DurableFiles.Hash(target, token) != hash)
+        var actual = DurableFiles.CopyAndHash(source, target, token);
+        if (actual != hash)
+        {
+            try { if (File.Exists(target)) File.Delete(target); } catch { }
             throw new IOException(GetText("FileTransactions.FileStateDoesNotMatchThePlan", target));
+        }
     }
 
     private static void RequireHash(string path, string? expected)

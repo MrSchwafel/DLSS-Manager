@@ -684,9 +684,12 @@ public sealed partial class LibraryViewModel
         Toast = Status = Message("Workspace.LocalDLLsImported");
     }
 
-    private Task<DllCatalogEntry> GetOptiReleaseAsync(CancellationToken token) =>
-        Task.Run(() => new OptiScalerDownload(Http, Path.Combine(storage, "Katalog", "OptiScaler"), LocalCatalog())
-            .GetAsync(token), token);
+    private Task<DllCatalogEntry> GetOptiReleaseAsync(CancellationToken token)
+    {
+        var progress = CreateThrottledTransferProgress(token);
+        return Task.Run(() => new OptiScalerDownload(Http, Path.Combine(storage, "Katalog", "OptiScaler"), LocalCatalog())
+            .GetAsync(progress, token), token);
+    }
 
     private async Task DownloadOptiAsync(CancellationToken token)
     {
@@ -909,6 +912,16 @@ public sealed partial class LibraryViewModel
         await RefreshRecoveryAsync(CancellationToken.None, reportStatus: false);
     });
 
+    private async Task RefreshGameInventoryTargetedAsync(ScanGame game, string targetDirectory)
+    {
+        var scanned = await Task.Run(() => new GameScanner(Path.Combine(storage, "cache"))
+            .RefreshModDirectory(game, targetDirectory));
+        var selected = SelectedFinding;
+        Findings = Findings.Select(g => SamePath(g.Root.Path, scanned.Root.Path) ? scanned : g).ToArray();
+        SelectedFinding = selected is not null && SamePath(selected.Root.Path, scanned.Root.Path) ? scanned : selected;
+        await RememberInventoriesAsync([scanned]);
+    }
+
     private async Task RefreshGameInventoryAsync(ScanGame game, string executable)
     {
         var scanned = await Task.Run(() => new GameScanner(Path.Combine(storage, "cache"))
@@ -926,32 +939,42 @@ public sealed partial class LibraryViewModel
         var row = SelectedLibraryGame!;
         var game = row.Inventory!;
         var installation = InstallationFor(game);
+        var exeDirectory = Path.GetDirectoryName(SafePaths.Child(installation.Root, installation.Executables[0]))!;
+        var timing = new OperationTiming(remove ? "OptiScaler remove" : "OptiScaler install");
         if (!remove && !ConfirmAntiCheat(game)) return;
-        if (!remove && SelectedOptiPackage is null) await DownloadOptiAsync(token);
+        if (!remove && SelectedOptiPackage is null)
+            await timing.MeasureAsync("download/cache", () => DownloadOptiAsync(token));
         var package = SelectedOptiPackage;
         var proxy = remove ? null : ResolveProxy(installation, installation.Executables[0],
             optiInstalledProxy ?? OptiProxy, OptiProxies, optiInstalledProxy);
         if (proxy is not null) OptiProxy = proxy;
         if (!remove && proxy is null) return;
         if (remove && !Confirm(GetText("Workspace.RemoveOptiScaler"), row.Title)) return;
+        Indeterminate = true;
         var id = await Task.Run(() =>
         {
             var service = new OptiScalerService(CreateTransactions(), IniProfiles());
             if (!remove)
             {
-                GameScanner.RequireModifiable(game.Root.Path, token, game.AntiCheat);
-                return service.Install(installation, installation.Executables[0], package!, proxy!, token);
+                timing.Measure("precheck", () =>
+                {
+                    GameScanner.RequireModifiableTargeted(game.Root.Path, exeDirectory, token, game.AntiCheat);
+                    return 0;
+                });
+                return timing.Measure("install", () => service.Install(installation, installation.Executables[0], package!, proxy!, token));
             }
             var existing = service.Installed(installation.Root)?.Id ?? throw new IOException(GetText("Workspace.NoOptiScalerPackageIsAssociatedWithThis"));
-            service.Remove(installation, existing, token);
+            timing.Measure("remove", () => { service.Remove(installation, existing, token); return 0; });
             return existing;
         }, token);
         if (remove) managedOpti.Remove(NormalizePathKey(row.Path));
         else managedOpti.Add(NormalizePathKey(row.Path));
-        await RefreshGameInventoryAsync(game, installation.Executables[0]);
+        await timing.MeasureAsync("refresh", () => RefreshGameInventoryTargetedAsync(game, exeDirectory));
         RefreshModCockpit(force: true);
         RefreshInspector();
-        Notes = [.. Notes, Message("Workspace.OptiScalerTransaction", id)];
+        timing.Log();
+        Percent = 100;
+        Notes = [.. Notes.TakeLast(198), Message("Workspace.OptiScalerTransaction", id), timing.Summary()];
         Toast = Status = remove ? Message("Workspace.OptiScalerProxyRemoved") : Message("Workspace.OptiScalerInstalledOrUpdated");
     }
 }

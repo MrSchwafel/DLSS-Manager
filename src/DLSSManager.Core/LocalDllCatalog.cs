@@ -26,8 +26,7 @@ public sealed class LocalDllCatalog(string directory)
             var staged = SafePaths.Child(root, $"{Guid.NewGuid():N}.tmp");
             try
             {
-                DurableFiles.Copy(source, staged, token);
-                if (DurableFiles.Hash(staged, token) != metadata.Sha256)
+                if (DurableFiles.CopyAndHash(source, staged, token) != metadata.Sha256)
                     throw new IOException(GetText("LocalDllCatalog.TheDLLChangedDuringImport"));
                 File.Move(staged, target);
             }

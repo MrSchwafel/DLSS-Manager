@@ -23,12 +23,25 @@ internal static class NvidiaProfiles
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int GetSetting(nint session, nint profile, uint id, ref Setting value);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int SetSetting(nint session, nint profile, ref Setting value);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int DeleteSetting(nint session, nint profile, uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int GetProfileInfo(nint session, nint profile, ref ProfileInfo info);
 
-    // NVIDIA nvapi.h: NVDRS_APPLICATION_V4 and NVDRS_SETTING_V1, 4-byte packing.
+    // NVIDIA nvapi.h: NVDRS_APPLICATION_V4, NVDRS_PROFILE_V1, and NVDRS_SETTING_V1, 4-byte packing.
     [StructLayout(LayoutKind.Explicit, Pack = 4, Size = 20492)]
     private struct ApplicationInfo
     {
         [FieldOffset(0)] public uint Version;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    private struct ProfileInfo
+    {
+        public uint Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 2048)]
+        public string ProfileName;
+        public uint GpuSupport;
+        public uint IsPredefined;
+        public uint NumOfApps;
+        public uint NumOfSettings;
     }
 
     [StructLayout(LayoutKind.Explicit, Pack = 4, Size = 12320)]
@@ -47,6 +60,72 @@ internal static class NvidiaProfiles
         using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
         return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)
             ? LocalizedText.Message("NvidiaProfiles.NVIDIADRSReady") : LocalizedText.Message("NvidiaProfiles.NVIDIADRSAdminRequired");
+    }
+
+    public static string? ResolveProfileName(string executablePath) =>
+        string.IsNullOrWhiteSpace(executablePath) ? null
+        : ResolveProfileNames([executablePath]).GetValueOrDefault(executablePath);
+
+    public static IReadOnlyDictionary<string, string> ResolveProfileNames(IEnumerable<string> executablePaths)
+    {
+        var results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var unique = executablePaths.Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (unique.Length == 0) return results;
+
+        try
+        {
+            if (Resolve<DriverCall>(0x0150e828)() != 0) return results;
+            try
+            {
+                if (Resolve<SessionStart>(0x0694d52e)(out var session) != 0) return results;
+                try
+                {
+                    if (Resolve<SessionCall>(0x375dbd6b)(session) != 0) return results;
+                    var findApp = Resolve<FindApplication>(0xeee566b2);
+                    var getProfileInfo = Resolve<GetProfileInfo>(0x61cd6fd6);
+                    var profileVersion = (uint)Marshal.SizeOf<ProfileInfo>() | (1u << 16);
+
+                    foreach (var exePath in unique)
+                    {
+                        foreach (var candidate in ApplicationLookupNames(exePath))
+                        {
+                            var application = new ApplicationInfo { Version = 20492 | (4u << 16) };
+                            var status = findApp(session, candidate, out var profile, ref application);
+                            if (status != 0) continue;
+
+                            var info = new ProfileInfo { Version = profileVersion };
+                            if (getProfileInfo(session, profile, ref info) == 0 &&
+                                info.IsPredefined != 0 &&
+                                !string.IsNullOrWhiteSpace(info.ProfileName))
+                            {
+                                results[exePath] = info.ProfileName.Trim();
+                                break;
+                            }
+                        }
+                    }
+                }
+                finally { Resolve<SessionCall>(0xdad9cff8)(session); }
+            }
+            finally { Resolve<DriverCall>(0xd22bdd7e)(); }
+        }
+        catch (Exception e) when (e is IOException or DllNotFoundException or EntryPointNotFoundException or ExternalException)
+        {
+            return results;
+        }
+        return results;
+    }
+
+    private static IEnumerable<string> ApplicationLookupNames(string executablePath)
+    {
+        var fileName = Path.GetFileName(executablePath);
+        if (string.IsNullOrWhiteSpace(fileName)) yield break;
+        yield return fileName;
+
+        var parts = executablePath.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2) yield return $"{parts[^2]}/{parts[^1]}";
+        if (parts.Length >= 3) yield return $"{parts[^3]}/{parts[^2]}/{parts[^1]}";
     }
 
     public static uint? Read(string executable) => WithProfile(executable, (session, profile) =>

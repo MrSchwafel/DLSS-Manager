@@ -74,10 +74,18 @@ public sealed class OptiScalerService(FileTransactions transactions, ModIniProfi
             var payload = SafePaths.Child(support, name);
             if (SafePaths.Attributes(payload) is null) continue;
             if (!owned.ContainsKey(relative) && SafePaths.Attributes(SafePaths.Child(game.Root, relative)) is not null) continue;
-            var hash = DurableFiles.Hash(payload, token);
-            if (name.EndsWith(".dll", StringComparison.Ordinal) && DllDetectionService.Inspect(payload, token) is not
-                { IsDll: true, Machine: System.Reflection.PortableExecutable.Machine.Amd64 })
-                throw new IOException(GetText("OptiScalerService.InvalidOptiScalerPackageFile", name));
+            string? hash;
+            if (name.EndsWith(".dll", StringComparison.Ordinal))
+            {
+                var inspected = DllDetectionService.Inspect(payload, token);
+                if (inspected is not { IsDll: true, Machine: System.Reflection.PortableExecutable.Machine.Amd64 })
+                    throw new IOException(GetText("OptiScalerService.InvalidOptiScalerPackageFile", name));
+                hash = inspected.Sha256;
+            }
+            else
+            {
+                hash = DurableFiles.Hash(payload, token);
+            }
             Add(relative, payload, hash);
         }
         var tag = PackageReleaseTag(package);

@@ -101,6 +101,10 @@ public sealed class ManagedModService(FileTransactions transactions, string snap
     {
         var root = SafePaths.Root(snapshotStorage);
         Directory.CreateDirectory(root);
+
+        if (TryReuseExistingSnapshot(root, package, label, releaseTag, token) is { } reused)
+            return reused;
+
         var id = Guid.NewGuid();
         var directory = SafePaths.Child(root, id.ToString("N"));
         Directory.CreateDirectory(directory);
@@ -111,8 +115,7 @@ public sealed class ManagedModService(FileTransactions transactions, string snap
                 token.ThrowIfCancellationRequested();
                 var file = package.Files[i];
                 var path = SafePaths.Child(directory, FormattableString.Invariant($"{i}.bin"));
-                DurableFiles.Copy(file.Source, path, token);
-                if (DurableFiles.Hash(path, token) != file.Sha256)
+                if (DurableFiles.CopyAndHash(file.Source, path, token) != file.Sha256)
                     throw new IOException(GetText("ManagedModService.SM86PackageFileChanged", file.RelativePath));
             }
             var manifest = SafePaths.Child(directory, "manifest.json");
@@ -124,6 +127,42 @@ public sealed class ManagedModService(FileTransactions transactions, string snap
             SafePaths.DeleteDirectory(directory);
             throw;
         }
+    }
+
+    private static ModVersion? TryReuseExistingSnapshot(string root, ModPackage package, string label,
+        string? releaseTag, CancellationToken token)
+    {
+        var desired = package.Files
+            .Select(f => (Path: f.RelativePath.Replace('\\', '/'), Sha256: f.Sha256.ToUpperInvariant()))
+            .ToArray();
+        foreach (var dir in Directory.EnumerateDirectories(root))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Guid.TryParseExact(Path.GetFileName(dir), "N", out var id)) continue;
+            var manifestPath = SafePaths.ResolveChildPath(dir, "manifest.json");
+            if (!File.Exists(manifestPath)) continue;
+            try
+            {
+                using var stream = File.Open(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var existing = JsonSerializer.Deserialize<SnapshotFile[]>(stream);
+                if (existing is null || existing.Length != desired.Length) continue;
+                var match = true;
+                for (var i = 0; i < existing.Length; i++)
+                {
+                    if (!StringComparer.OrdinalIgnoreCase.Equals(existing[i].Path.Replace('\\', '/'), desired[i].Path) ||
+                        !StringComparer.OrdinalIgnoreCase.Equals(existing[i].Sha256, desired[i].Sha256) ||
+                        !File.Exists(SafePaths.ResolveChildPath(dir, FormattableString.Invariant($"{i}.bin"))))
+                    {
+                        match = false;
+                        break;
+                    }
+                }
+                if (!match) continue;
+                return new(label, package.Proxy, id, DurableFiles.Hash(stream, token), releaseTag);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+        return null;
     }
 
     private ModPackage? TryLoad(ModVersion version)

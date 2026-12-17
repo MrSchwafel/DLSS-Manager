@@ -27,8 +27,12 @@ public static class WindowsLauncherDiscovery
                     var executable = game.GetValue(exeKey) as string;
                     if (executable is not null && Path.IsPathFullyQualified(executable))
                         executable = Path.GetRelativePath(path, executable);
-                    yield return new(game.GetValue(titleKey) as string ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(path)),
-                        path, launcher, executable);
+                    var title = game.GetValue(titleKey) as string;
+                    if (string.IsNullOrWhiteSpace(title) && launcher == "Ubisoft Connect")
+                        title = GameTitleResolver.FindUbisoftDisplayName(id);
+                    if (string.IsNullOrWhiteSpace(title))
+                        title = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+                    yield return new(title, path, launcher, executable);
                 }
             }
         }
@@ -67,7 +71,11 @@ public static class WindowsLauncherDiscovery
             var content = Path.Combine(game, "Content");
             var root = Directory.Exists(content) ? content : game;
             var executable = XboxExecutable(root, warning);
-            if (executable is not null) yield return new(Path.GetFileName(game), root, "Xbox / Game Pass", executable);
+            if (executable is not null)
+            {
+                var title = GameTitleResolver.ReadXboxDisplayName(root) ?? Path.GetFileName(game);
+                yield return new(title, root, "Xbox / Game Pass", executable);
+            }
         }
     }
 

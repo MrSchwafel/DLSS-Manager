@@ -3,19 +3,27 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace DLSSManager.Core;
 
 public sealed record DownloadedMod(string Tag, string Directory, string[] Proxies);
+public sealed record DownloadProgress(long BytesTransferred, long TotalBytes, string Phase);
 
 public sealed partial class ModDownloadService(HttpClient client, string cacheDirectory)
 {
     private const string Repository = "sdli1995/dlssg_for_sm86";
     private const long MaxBytes = 512L * 1024 * 1024;
+    internal const string ExtractedManifestName = ".package-manifest.json";
     private sealed record Release(string tag_name, bool draft, bool prerelease, Asset[] assets);
     private sealed record CachedRelease(string Tag, string Hash);
     private sealed record Asset(string name, long size, string? digest, string browser_download_url);
+    internal sealed record ExtractedFileEntry(string RelativePath, string Sha256, long Size, DateTime ModifiedUtc);
+    internal sealed record ExtractedPackageManifest(string Tag, string ArchiveHash, long ArchiveSize, DateTime ArchiveModifiedUtc,
+        string[] Proxies, ExtractedFileEntry[] Files);
 
     public readonly record struct ModReleaseVersion(Version Core, int PatchStage, int PatchNumber) : IComparable<ModReleaseVersion>
     {
@@ -53,7 +61,10 @@ public sealed partial class ModDownloadService(HttpClient client, string cacheDi
         ParseStableTag(candidateTag) is { } available &&
         available.CompareTo(current) > 0;
 
-    public async Task<DownloadedMod> GetLatestAsync(CancellationToken token = default)
+    public Task<DownloadedMod> GetLatestAsync(CancellationToken token = default) =>
+        GetLatestAsync(progress: null, token);
+
+    public async Task<DownloadedMod> GetLatestAsync(IProgress<DownloadProgress>? progress, CancellationToken token = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
@@ -92,10 +103,18 @@ public sealed partial class ModDownloadService(HttpClient client, string cacheDi
         var root = SafePaths.Root(cacheDirectory);
         Directory.CreateDirectory(root);
         var zipPath = SafePaths.Child(root, hash + ".zip");
-        if (DurableFiles.Hash(zipPath, token) != hash)
-            await DownloadAsync(download, zipPath, asset.size, hash, token).ConfigureAwait(false);
 
-        var package = ExtractPackage(root, zipPath, tag, hash, token);
+        if (TryReuseExtracted(root, zipPath, tag, hash, expectedArchiveSize: asset.size, token) is { } cachedPackage)
+        {
+            DurableFiles.Json(SafePaths.Child(root, "release.json"), new CachedRelease(tag, hash), overwrite: true);
+            return cachedPackage;
+        }
+
+        var zipInfo = File.Exists(zipPath) ? new FileInfo(zipPath) : null;
+        if (zipInfo is null || zipInfo.Length != asset.size || DurableFiles.Hash(zipPath, token) != hash)
+            await DownloadAsync(download, zipPath, asset.size, hash, progress, token).ConfigureAwait(false);
+
+        var package = ExtractPackage(root, zipPath, tag, hash, progress, token);
         DurableFiles.Json(SafePaths.Child(root, "release.json"), new CachedRelease(tag, hash), overwrite: true);
         return package;
     }
@@ -144,59 +163,127 @@ public sealed partial class ModDownloadService(HttpClient client, string cacheDi
         var root = SafePaths.Root(cacheDirectory);
         var manifest = SafePaths.Child(root, "release.json");
         if (!File.Exists(manifest)) return null;
-        var release = System.Text.Json.JsonSerializer.Deserialize<CachedRelease>(File.ReadAllText(manifest));
+        var release = JsonSerializer.Deserialize<CachedRelease>(File.ReadAllText(manifest));
         if (release is not { Hash.Length: 64 } || !release.Hash.All(Uri.IsHexDigit) ||
             ParseStableTag(release.Tag) is null)
             throw new IOException(GetText("ModDownloadService.InvalidUnlockerCatalogData"));
         var archive = SafePaths.Child(root, release.Hash + ".zip");
-        return ExtractPackage(root, archive, release.Tag, release.Hash, token);
+        if (TryReuseExtracted(root, archive, release.Tag, release.Hash, expectedArchiveSize: null, token) is { } reused)
+            return reused;
+        return ExtractPackage(root, archive, release.Tag, release.Hash, progress: null, token);
     }
 
-    private static DownloadedMod ExtractPackage(string root, string zipPath, string tag, string hash, CancellationToken token)
+    internal static ExtractedPackageManifest? TryReadManifest(string packageDirectory, CancellationToken token = default)
     {
-        // Derive the installation files anew from the verified archive, including on cache hits.
-        var directory = SafePaths.Child(root, "package-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
         try
         {
-            Extract(zipPath, directory, hash, token);
-            _ = ModPackage.Read(directory, "version.dll", token);
-            var proxies = ModPackage.ReadProxies(directory);
+            var root = SafePaths.Root(packageDirectory);
+            var manifestPath = SafePaths.Child(root, ExtractedManifestName);
+            if (!File.Exists(manifestPath)) return null;
+            var manifest = JsonSerializer.Deserialize<ExtractedPackageManifest>(File.ReadAllText(manifestPath));
+            if (manifest is not { ArchiveHash.Length: 64, Files.Length: > 0, Proxies.Length: > 0 }) return null;
+            foreach (var entry in manifest.Files)
+            {
+                token.ThrowIfCancellationRequested();
+                var full = SafePaths.Child(root, entry.RelativePath);
+                var attr = SafePaths.Attributes(full);
+                if (attr is null || attr.Value.HasFlag(FileAttributes.ReparsePoint) || attr.Value.HasFlag(FileAttributes.Directory))
+                    return null;
+                var info = new FileInfo(full);
+                if (info.Length != entry.Size || info.LastWriteTimeUtc != entry.ModifiedUtc)
+                    return null;
+            }
+            return manifest;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static DownloadedMod? TryReuseExtracted(string root, string zipPath, string tag, string hash,
+        long? expectedArchiveSize, CancellationToken token)
+    {
+        var archiveInfo = File.Exists(zipPath) ? new FileInfo(zipPath) : null;
+        if (archiveInfo is null || (expectedArchiveSize is { } size && archiveInfo.Length != size))
+            return null;
+        var directory = SafePaths.Child(root, "package-" + hash[..16].ToLowerInvariant());
+        if (!Directory.Exists(directory)) return null;
+        var manifest = TryReadManifest(directory, token);
+        if (manifest is null ||
+            !manifest.ArchiveHash.Equals(hash, StringComparison.OrdinalIgnoreCase) ||
+            manifest.ArchiveSize != archiveInfo.Length ||
+            manifest.ArchiveModifiedUtc != archiveInfo.LastWriteTimeUtc)
+            return null;
+        return new(tag, directory, manifest.Proxies);
+    }
+
+    private static DownloadedMod ExtractPackage(string root, string zipPath, string tag, string hash,
+        IProgress<DownloadProgress>? progress, CancellationToken token)
+    {
+        var finalDirectory = SafePaths.Child(root, "package-" + hash[..16].ToLowerInvariant());
+        var stagingDirectory = SafePaths.Child(root, "package-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDirectory);
+        try
+        {
+            var extractedFiles = Extract(zipPath, stagingDirectory, hash, progress, token);
+            var proxies = ModPackage.ReadProxies(stagingDirectory);
+            var archiveInfo = new FileInfo(zipPath);
+            var manifest = new ExtractedPackageManifest(tag, hash, archiveInfo.Length, archiveInfo.LastWriteTimeUtc,
+                proxies, extractedFiles);
+            DurableFiles.Json(SafePaths.Child(stagingDirectory, ExtractedManifestName), manifest, overwrite: true);
             token.ThrowIfCancellationRequested();
-            return new(tag, directory, proxies);
+
+            if (Directory.Exists(finalDirectory))
+                SafePaths.DeleteDirectory(finalDirectory);
+            try
+            {
+                DurableFiles.RetryTransient(finalDirectory, () => Directory.Move(stagingDirectory, finalDirectory), token);
+                return new(tag, finalDirectory, proxies);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // If another reader holds the deterministic folder open, keep the fresh staging directory.
+                return new(tag, stagingDirectory, proxies);
+            }
         }
         catch
         {
-            SafePaths.DeleteDirectory(directory);
+            SafePaths.DeleteDirectory(stagingDirectory);
             throw;
         }
     }
 
-    private async Task DownloadAsync(Uri download, string target, long expectedSize, string hash, CancellationToken token)
+    private async Task DownloadAsync(Uri download, string target, long expectedSize, string hash,
+        IProgress<DownloadProgress>? progress, CancellationToken token)
     {
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
+            string actualHash;
             using var response = await client.GetAsync(download, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             if (IsRedirect(response.StatusCode) &&
                 response.Headers.Location is { IsAbsoluteUri: true } redirect &&
                 IsReleaseAsset(redirect))
             {
                 using var redirected = await client.GetAsync(redirect, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                await SaveResponse(redirected).ConfigureAwait(false);
+                actualHash = await SaveResponse(redirected).ConfigureAwait(false);
             }
-            else await SaveResponse(response).ConfigureAwait(false);
+            else actualHash = await SaveResponse(response).ConfigureAwait(false);
 
-            if (DurableFiles.Hash(temporary, token) != hash)
+            if (!actualHash.Equals(hash, StringComparison.OrdinalIgnoreCase))
                 throw new IOException(GetText("ModDownloadService.SM86ArchiveSHAVerificationFailed"));
             token.ThrowIfCancellationRequested();
             SafePaths.RejectLinks(target);
             SafePaths.ClearReadOnly(target);
-            File.Move(temporary, target, overwrite: true);
+            DurableFiles.RetryTransient(target, () => File.Move(temporary, target, overwrite: true), token);
         }
-        finally { File.Delete(temporary); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+        }
 
-        async Task SaveResponse(HttpResponseMessage response)
+        async Task<string> SaveResponse(HttpResponseMessage response)
         {
             response.EnsureSuccessStatusCode();
             if (response.RequestMessage?.RequestUri is not { } final || (final != download && !IsReleaseAsset(final)))
@@ -204,18 +291,27 @@ public sealed partial class ModDownloadService(HttpClient client, string cacheDi
             if (response.Content.Headers.ContentLength is { } length && length != expectedSize)
                 throw new IOException(GetText("ModDownloadService.TheSM86ArchiveSizeDoesNotMatch"));
             await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            await using var output = File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            var buffer = new byte[64 * 1024];
-            long total = 0;
-            int count;
-            while ((count = await source.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
+            await using var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                DurableFiles.StreamBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(DurableFiles.StreamBufferSize);
+            try
             {
-                total += count;
-                if (total > expectedSize) throw new IOException(GetText("ModDownloadService.TheSM86ArchiveIsLargerThanExpected"));
-                await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                long total = 0;
+                int count;
+                while ((count = await source.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
+                {
+                    total += count;
+                    if (total > expectedSize) throw new IOException(GetText("ModDownloadService.TheSM86ArchiveIsLargerThanExpected"));
+                    sha.AppendData(buffer, 0, count);
+                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                    progress?.Report(new(total, expectedSize, "download"));
+                }
+                if (total != expectedSize) throw new IOException(GetText("ModDownloadService.TheSM86DownloadIsIncomplete"));
+                await output.FlushAsync(token).ConfigureAwait(false);
+                return Convert.ToHexString(sha.GetHashAndReset());
             }
-            if (total != expectedSize) throw new IOException(GetText("ModDownloadService.TheSM86DownloadIsIncomplete"));
-            output.Flush(flushToDisk: true);
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
         }
     }
 
@@ -227,41 +323,83 @@ public sealed partial class ModDownloadService(HttpClient client, string cacheDi
         uri.UserInfo.Length == 0 &&
         uri.IdnHost is "release-assets.githubusercontent.com" or "objects.githubusercontent.com";
 
-    private static void Extract(string zipPath, string directory, string hash, CancellationToken token)
+    private static ExtractedFileEntry[] Extract(string zipPath, string directory, string hash,
+        IProgress<DownloadProgress>? progress, CancellationToken token)
     {
-        using var stream = File.Open(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var stream = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            DurableFiles.StreamBufferSize, FileOptions.SequentialScan);
         if (DurableFiles.Hash(stream, token) != hash) throw new IOException(GetText("ModDownloadService.TheCachedSM86ArchiveChanged"));
         stream.Position = 0;
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
         if (zip.Entries.Count > 1024) throw new IOException(GetText("ModDownloadService.TheSM86ArchiveContainsTooManyEntries"));
         long total = 0;
-        var buffer = new byte[64 * 1024];
+        var expectedUncompressed = zip.Entries.Sum(e => e.Length > 0 ? e.Length : 0L);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(DurableFiles.StreamBufferSize);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in zip.Entries)
+        var extracted = new List<ExtractedFileEntry>();
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var relative = entry.FullName.Replace('\\', '/');
-            var target = SafePaths.Child(directory, relative.TrimEnd('/'));
-            if (entry.Name.Length == 0) continue;
-            if (!paths.Add(target)) throw new IOException(GetText("ModDownloadService.DuplicateFileInTheSM86Archive"));
-            var isDll = relative.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
-            if (!relative.Equals("dlssg_sm86.ini", StringComparison.OrdinalIgnoreCase) &&
-                !(isDll && (relative.StartsWith("dlssg_sm86/", StringComparison.OrdinalIgnoreCase) ||
-                    relative.StartsWith("alternatives/", StringComparison.OrdinalIgnoreCase) ||
-                    relative.Equals("version.dll", StringComparison.OrdinalIgnoreCase))))
-                continue;
-            if (entry.Length > MaxBytes - total) throw new IOException(GetText("ModDownloadService.TheExtractedSM86PackageIsTooLarge"));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var input = entry.Open();
-            using var output = File.Open(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            int count;
-            while ((count = input.Read(buffer)) != 0)
+            foreach (var entry in zip.Entries)
             {
                 token.ThrowIfCancellationRequested();
-                total += count;
-                if (total > MaxBytes) throw new IOException(GetText("ModDownloadService.TheExtractedSM86PackageIsTooLarge"));
-                output.Write(buffer, 0, count);
+                var relative = entry.FullName.Replace('\\', '/');
+                var target = SafePaths.Child(directory, relative.TrimEnd('/'));
+                if (entry.Name.Length == 0) continue;
+                if (!paths.Add(target)) throw new IOException(GetText("ModDownloadService.DuplicateFileInTheSM86Archive"));
+                var isDll = relative.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+                if (!relative.Equals("dlssg_sm86.ini", StringComparison.OrdinalIgnoreCase) &&
+                    !(isDll && (relative.StartsWith("dlssg_sm86/", StringComparison.OrdinalIgnoreCase) ||
+                        relative.StartsWith("alternatives/", StringComparison.OrdinalIgnoreCase) ||
+                        relative.Equals("version.dll", StringComparison.OrdinalIgnoreCase))))
+                    continue;
+                if (entry.Length > MaxBytes - total) throw new IOException(GetText("ModDownloadService.TheExtractedSM86PackageIsTooLarge"));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                string fileHash;
+                long fileBytes = 0;
+                using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+                using (var input = entry.Open())
+                using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    DurableFiles.StreamBufferSize, FileOptions.SequentialScan))
+                {
+                    int count;
+                    while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        total += count;
+                        fileBytes += count;
+                        if (total > MaxBytes) throw new IOException(GetText("ModDownloadService.TheExtractedSM86PackageIsTooLarge"));
+                        sha.AppendData(buffer, 0, count);
+                        output.Write(buffer, 0, count);
+                        progress?.Report(new(total, expectedUncompressed, "extract"));
+                    }
+                    fileHash = Convert.ToHexString(sha.GetHashAndReset());
+                }
+                if (isDll && !IsAmd64Dll(target))
+                    throw new IOException(GetText("ModInstallationService.SM86PackageFileIsNotAnX64", relative));
+                var info = new FileInfo(target);
+                extracted.Add(new(relative, fileHash, fileBytes, info.LastWriteTimeUtc));
             }
         }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+
+        var required = extracted.Select(f => f.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!required.IsSupersetOf(["version.dll", "dlssg_sm86.ini", "dlssg_sm86/backend/sm86_backend.dll",
+                "dlssg_sm86/kernels/fg_kernels.dll", "dlssg_sm86/runtime/nvngx_dlssg.dll"]))
+            throw new IOException(GetText("ModInstallationService.TheSM86PackageIsMissingRequiredFG"));
+        return [.. extracted];
+    }
+
+    private static bool IsAmd64Dll(string path)
+    {
+        try
+        {
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var pe = new PEReader(stream);
+            var headers = pe.PEHeaders;
+            return headers.PEHeader is not null &&
+                headers.CoffHeader.Machine == Machine.Amd64 &&
+                headers.CoffHeader.Characteristics.HasFlag(Characteristics.Dll);
+        }
+        catch (BadImageFormatException) { return false; }
     }
 }

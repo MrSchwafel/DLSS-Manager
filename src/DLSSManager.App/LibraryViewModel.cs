@@ -487,6 +487,8 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
             Notify(nameof(Logs));
         }
     }
+
+    private void SetTransientStatus(LocalizedText value) => Set(ref status, value, nameof(Status));
     public double Percent { get => percent; private set => Set(ref percent, value); }
     public bool Indeterminate { get => indeterminate; private set => Set(ref indeterminate, value); }
     public int SelectedTab { get => selectedTab; set => Set(ref selectedTab, value); }
@@ -816,7 +818,8 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                 }
 
                 var overwriteUnmanaged = false;
-                if (operation == "install" && tracked is null && HasUnmanagedSm86Files(exeDirectory))
+                if (operation == "install" && tracked is null &&
+                    await Task.Run(() => HasUnmanagedSm86Files(exeDirectory), token))
                 {
                     if (!Confirm(GetText("Cockpit.OverwriteUnmanagedSm86Title"),
                             GetText("Cockpit.OverwriteUnmanagedSm86Prompt", exeDirectory, tag ?? "SM86", proxy)))
@@ -844,6 +847,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                     return;
                 }
 
+                var timing = new OperationTiming($"SM86 {operation}");
                 var id = await Task.Run(() =>
                 {
                     SetOperationContext(GetText("Cockpit.UnlockerStepTarget", exeDirectory), exeDirectory);
@@ -855,7 +859,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
 
                     if (operation != "remove")
                     {
-                        try { GameScanner.RequireModifiable(game.Root, token); }
+                        try { GameScanner.RequireModifiableTargeted(game.Root, exeDirectory, token, finding.AntiCheat); }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             throw new OperationStepException(GetText("Cockpit.UnlockerStepTarget", game.Root), game.Root, ex);
@@ -865,13 +869,13 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                     SetOperationContext(GetText("Cockpit.UnlockerStepCopy", exeDirectory), exeDirectory);
                     try
                     {
-                        return operation switch
+                        return timing.Measure("tx", () => operation switch
                         {
                             "remove" => service.Remove(game, exe, package, token),
                             "restore" => service.Restore(game, exe, relativeFg, restore!.Id, token),
                             _ => service.Install(game, exe, relativeFg, package!, tag ?? "SM86", tag,
                                 newerOnly: operation == "update", token, overwriteUnmanaged)
-                        };
+                        });
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -881,7 +885,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
 
                 if (id is not null)
                 {
-                    try { await RefreshGameInventoryAsync(finding, exe); }
+                    try { await timing.MeasureAsync("refresh", () => RefreshGameInventoryTargetedAsync(finding, exeDirectory)); }
                     catch (Exception refreshError) when (refreshError is IOException or UnauthorizedAccessException)
                     {
                         Notes = [.. Notes, $"{GetText("Cockpit.UnlockerStepRefresh")}: {refreshError.Message}"];
@@ -889,11 +893,12 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                 }
                 ShowModHistory(await Task.Run(() => service.History(game, exe)));
                 RefreshModCockpit(force: true);
+                timing.Log();
                 Status = id is null
                     ? (operation == "update" ? Message("Library.NoNewerUpdateIsAvailableOrUpdates") : Message("Library.NoApplicableSM86Change"))
                     : (operation == "restore" ? Message("Library.UnlockerFallbackAppliedUpdatesArePausedFor") : Message("Library.UnlockerChangeComplete"));
                 Toast = Status;
-                if (id is not null) Notes = [Message("Library.Transaction", id, game.Root)];
+                if (id is not null) Notes = [Message("Library.Transaction", id, game.Root), timing.Summary()];
                 Percent = 100;
             }
             finally
@@ -1000,7 +1005,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         {
             if (active?.Token != token || token.IsCancellationRequested || p.Current.Length == 0) return;
             Percent = p.RootsTotal == 0 ? 0 : 100d * p.RootsCompleted / p.RootsTotal;
-            Status = Message("Library.InstallationsN0FoldersN0Files", p.RootsCompleted, p.RootsTotal, p.Directories, p.Files);
+            SetTransientStatus(Message("Library.InstallationsN0FoldersN0Files", p.RootsCompleted, p.RootsTotal, p.Directories, p.Files));
         });
         var result = await Task.Run(() =>
         {
@@ -1042,7 +1047,9 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                 var installations = scanner.Scan(new(roots, exclusions, blocked), progress, token);
                 var extra = scanner.Scan(new(driveRoots, [.. exclusions, .. roots.Select(r => r.Path),
                     Environment.GetFolderPath(Environment.SpecialFolder.Windows), storage], blocked), progress, token);
-                return extra with { Games = [.. installations.Games, .. extra.Games],
+                var resolvedGames = GameTitleResolver.ResolveBatch([.. installations.Games, .. extra.Games],
+                    nvidiaProfileBatchLookup: NvidiaProfiles.ResolveProfileNames);
+                return extra with { Games = resolvedGames,
                     Warnings = [.. warnings, .. installations.Warnings, .. extra.Warnings],
                     Metrics = new(extra.Metrics.WallMs + installations.Metrics.WallMs, extra.Metrics.CpuMs + installations.Metrics.CpuMs,
                         extra.Metrics.ManagedBytesDelta + installations.Metrics.ManagedBytesDelta,
@@ -1053,7 +1060,9 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
             }
             var scanned = new GameScanner(Path.Combine(storage, "cache"))
                 .Scan(new(roots, exclusions, []), progress, token);
-            return scanned with { Warnings = [.. warnings, .. scanned.Warnings] };
+            var resolved = GameTitleResolver.ResolveBatch(scanned.Games,
+                nvidiaProfileBatchLookup: NvidiaProfiles.ResolveProfileNames);
+            return scanned with { Games = resolved, Warnings = [.. warnings, .. scanned.Warnings] };
         }, token);
         DetectUpdateDrift(result.Games);
         Findings = result.Games.Where(g =>

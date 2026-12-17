@@ -1,4 +1,5 @@
 using static DLSSManager.Core.LocalizationService;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -22,6 +23,13 @@ public static class SafePaths
 
     public static string Child(string root, string relative)
     {
+        var path = ResolveChildPath(root, relative);
+        RejectLinks(path);
+        return path;
+    }
+
+    internal static string ResolveChildPath(string root, string relative)
+    {
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) ||
             relative.Split('/', '\\').Any(p => p.Length == 0 || p is "." or ".." ||
                 p.EndsWith('.') || p.EndsWith(' ') || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
@@ -29,7 +37,6 @@ public static class SafePaths
             throw new IOException(GetText("SafePaths.InvalidRelativePath", relative));
         var path = Path.GetFullPath(Path.Combine(root, relative));
         if (!Contains(root, path)) throw new IOException(GetText("SafePaths.ThePathIsOutsideTheRootFolder"));
-        RejectLinks(path);
         return path;
     }
 
@@ -74,12 +81,19 @@ public static class SafePaths
 
 internal static class DurableFiles
 {
+    internal const int StreamBufferSize = 256 * 1024;
+    private static readonly int[] TransientRetryDelaysMs = [25, 50, 100, 150];
+
     public static string? Hash(string path, CancellationToken token = default)
     {
         SafePaths.RejectLinks(path);
         if (SafePaths.Attributes(path) is null) return null;
-        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return Hash(stream, token);
+        return RetryTransient(path, () =>
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                StreamBufferSize, FileOptions.SequentialScan);
+            return Hash(stream, token);
+        }, token);
     }
 
     internal static string Hash(Stream stream, CancellationToken token, HashAlgorithmName? algorithm = null)
@@ -92,16 +106,81 @@ internal static class DurableFiles
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    public static void Copy(string source, string target, CancellationToken token = default)
+    public static void Copy(string source, string target, CancellationToken token = default, bool flushToDisk = false) =>
+        _ = CopyAndHash(source, target, token, flushToDisk);
+
+    public static string CopyAndHash(string source, string target, CancellationToken token = default, bool flushToDisk = false)
     {
         SafePaths.RejectLinks(source);
-        using var input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
-        Create(target, output => Pump(input, (buffer, count) => output.Write(buffer, 0, count), token));
+        SafePaths.RejectLinks(target);
+        return RetryTransient(source, () =>
+        {
+            using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+                StreamBufferSize, FileOptions.SequentialScan);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            try
+            {
+                using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    StreamBufferSize, FileOptions.SequentialScan);
+                Pump(input, (buffer, count) =>
+                {
+                    hash.AppendData(buffer, 0, count);
+                    output.Write(buffer, 0, count);
+                }, token);
+                if (flushToDisk) output.Flush(flushToDisk: true);
+            }
+            catch
+            {
+                try { if (File.Exists(target)) File.Delete(target); } catch { }
+                throw;
+            }
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }, token);
+    }
+
+    internal static void RetryTransient(string path, Action action, CancellationToken token = default) =>
+        RetryTransient(path, () => { action(); return 0; }, token);
+
+    internal static T RetryTransient<T>(string path, Func<T> action, CancellationToken token = default)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                return action();
+            }
+            catch (Exception ex) when (attempt < TransientRetryDelaysMs.Length && IsTransientLock(ex))
+            {
+                var delay = TransientRetryDelaysMs[attempt];
+                Debug.WriteLine($"[DLSSManager.IO] Transient lock on '{path}' (0x{ex.HResult:X8}), retry {attempt + 1}/{TransientRetryDelaysMs.Length} after {delay}ms");
+                if (token.CanBeCanceled)
+                {
+                    if (token.WaitHandle.WaitOne(delay))
+                        token.ThrowIfCancellationRequested();
+                }
+                else
+                {
+                    Thread.Sleep(delay);
+                }
+            }
+        }
+    }
+
+    private static bool IsTransientLock(Exception ex)
+    {
+        if (ex is IOException)
+        {
+            var hresult = unchecked((uint)ex.HResult);
+            // ERROR_SHARING_VIOLATION (0x80070020) or ERROR_LOCK_VIOLATION (0x80070021)
+            return hresult is 0x80070020u or 0x80070021u;
+        }
+        return false;
     }
 
     private static void Pump(Stream input, Action<byte[], int> consume, CancellationToken token)
     {
-        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(StreamBufferSize);
         try
         {
             while (true)
@@ -120,20 +199,24 @@ internal static class DurableFiles
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Create(temp, stream => JsonSerializer.Serialize(stream, value, Options));
+            Create(temp, stream => JsonSerializer.Serialize(stream, value, Options), flushToDisk: true);
             SafePaths.RejectLinks(path);
-            File.Move(temp, path, overwrite);
+            RetryTransient(path, () => File.Move(temp, path, overwrite));
         }
-        finally { File.Delete(temp); }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
     }
 
     public static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
-    private static void Create(string path, Action<FileStream> write)
+    private static void Create(string path, Action<FileStream> write, bool flushToDisk = true)
     {
         SafePaths.RejectLinks(path);
-        using var stream = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            StreamBufferSize, FileOptions.SequentialScan);
         write(stream);
-        stream.Flush(flushToDisk: true);
+        if (flushToDisk) stream.Flush(flushToDisk: true);
     }
 }

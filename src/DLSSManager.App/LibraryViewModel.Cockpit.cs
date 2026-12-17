@@ -1,4 +1,5 @@
 using static DLSSManager.Core.LocalizationService;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -26,6 +27,72 @@ public sealed partial class LibraryViewModel
     private (string GamePath, string Message)? lastUnlockerError;
     private string? currentOperationStep;
     private string? currentOperationTarget;
+    private int modCockpitVersion;
+
+    private sealed class OperationTiming(string operation)
+    {
+        private readonly Stopwatch total = Stopwatch.StartNew();
+        private readonly List<(string Phase, long Ms)> phases = [];
+
+        public T Measure<T>(string phase, Func<T> action)
+        {
+            var sw = Stopwatch.StartNew();
+            try { return action(); }
+            finally
+            {
+                sw.Stop();
+                lock (phases) phases.Add((phase, sw.ElapsedMilliseconds));
+            }
+        }
+
+        public async Task MeasureAsync(string phase, Func<Task> action)
+        {
+            var sw = Stopwatch.StartNew();
+            try { await action(); }
+            finally
+            {
+                sw.Stop();
+                lock (phases) phases.Add((phase, sw.ElapsedMilliseconds));
+            }
+        }
+
+        public string Summary()
+        {
+            string breakdown;
+            lock (phases) breakdown = string.Join(", ", phases.Select(p => $"{p.Phase} {p.Ms}ms"));
+            return $"{operation}: {total.ElapsedMilliseconds}ms" + (breakdown.Length > 0 ? $" ({breakdown})" : "");
+        }
+
+        public void Log() => Debug.WriteLine($"[DLSSManager.Perf] {Summary()}");
+    }
+
+    private IProgress<DownloadProgress> CreateThrottledTransferProgress(CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        var lastTickMs = -100L;
+        var lastPercent = -1;
+        string? lastPhase = null;
+        return new Progress<DownloadProgress>(p =>
+        {
+            if (active?.Token != token || token.IsCancellationRequested) return;
+            var pct = p.TotalBytes > 0 ? (int)Math.Clamp(p.BytesTransferred * 100 / p.TotalBytes, 0, 100) : -1;
+            var now = clock.ElapsedMilliseconds;
+            if (p.Phase == lastPhase && pct == lastPercent && now - lastTickMs < 75) return;
+            if (p.Phase == lastPhase && pct >= 0 && pct < 100 && now - lastTickMs < 75) return;
+            lastTickMs = now;
+            lastPercent = pct;
+            lastPhase = p.Phase;
+            if (pct >= 0)
+            {
+                Indeterminate = false;
+                Percent = pct;
+            }
+            else
+            {
+                Indeterminate = true;
+            }
+        });
+    }
 
     private sealed class OperationStepException(string step, string? targetPath, Exception inner, bool rolledBack = false)
         : IOException(inner.Message, inner)
@@ -150,10 +217,23 @@ public sealed partial class LibraryViewModel
                 GameExecutableSelection.FromScan(g) ?? "", Id: Guid.NewGuid(), Launcher: g.Root.Launcher)).ToArray();
         var updated = allGames.Where(row => !IsNonGameLauncherEntry(row)).Select(row =>
         {
-            if (row.Ignored || row.Executable.Length != 0) return row;
-            var game = discoveries.FirstOrDefault(g => SamePath(row.Path, g.Root.Path));
-            return game is not null && GameExecutableSelection.FromScan(game) is { } executable
-                ? row with { Executable = executable } : row;
+            if (row.Ignored) return row;
+            var game = scanned.FirstOrDefault(g => SamePath(row.Path, g.Root.Path));
+            if (game is null) return row;
+
+            var next = row;
+            if (next.Executable.Length == 0 && GameExecutableSelection.FromScan(game) is { } executable)
+                next = next with { Executable = executable };
+
+            var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(next.Path));
+            if (folderName.Length > 0 &&
+                next.Title.Equals(folderName, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(game.Root.Title) &&
+                !game.Root.Title.Equals(folderName, StringComparison.OrdinalIgnoreCase))
+            {
+                next = next with { Title = game.Root.Title };
+            }
+            return next;
         }).ToArray();
         if (fresh.Length > 0 || !updated.SequenceEqual(allGames)) await SaveGamesAsync([.. updated, .. fresh], token);
         return fresh.Length;
@@ -373,13 +453,15 @@ public sealed partial class LibraryViewModel
                     await RefreshRecoveryAsync(CancellationToken.None, reportStatus: false);
                 }
 
+                var timing = new OperationTiming(remove ? "Unlocker remove" : newerOnly ? "Unlocker update" : "Unlocker install");
                 var service = ManagedMods(RecommendedFrames(row.Title));
 
                 if (!remove && (newerOnly || modPackageDirectory is null))
                 {
                     Status = Message("Cockpit.CheckingForAStableUnlockerRelease");
                     Indeterminate = true;
-                    await RunStepAsync(GetText("Cockpit.UnlockerStepDownload"), null, () => FetchUnlockerAsync(token));
+                    await timing.MeasureAsync("download/cache", () =>
+                        RunStepAsync(GetText("Cockpit.UnlockerStepDownload"), null, () => FetchUnlockerAsync(token)));
                 }
 
                 if (newerOnly && (installed?.ReleaseTag is not { } installedTag ||
@@ -401,8 +483,9 @@ public sealed partial class LibraryViewModel
                 var overwriteUnmanaged = false;
                 if (!remove)
                 {
-                    var optiProxyInDir = DetectOptiProxyInDirectory(target, exe, exeDirectory);
-                    var unmanagedSm86 = installed is null && HasUnmanagedSm86Files(exeDirectory);
+                    var (optiProxyInDir, unmanagedSm86) = await Task.Run(() =>
+                        (DetectOptiProxyInDirectory(target, exe, exeDirectory),
+                         installed is null && HasUnmanagedSm86Files(exeDirectory)), token);
                     var preferredUsedByOpti = optiProxyInDir is not null &&
                         preferred.Equals(optiProxyInDir, StringComparison.OrdinalIgnoreCase);
 
@@ -454,7 +537,7 @@ public sealed partial class LibraryViewModel
                         SetOperationContext(GetText("Cockpit.UnlockerStepCopy", exeDirectory), exeDirectory);
                         try
                         {
-                            return service.Remove(target, exe, null, token);
+                            return timing.Measure("remove", () => service.Remove(target, exe, null, token));
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
@@ -464,7 +547,11 @@ public sealed partial class LibraryViewModel
 
                     try
                     {
-                        GameScanner.RequireModifiable(target.Root, token, game.AntiCheat);
+                        timing.Measure("precheck", () =>
+                        {
+                            GameScanner.RequireModifiableTargeted(target.Root, exeDirectory, token, game.AntiCheat);
+                            return 0;
+                        });
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -481,7 +568,7 @@ public sealed partial class LibraryViewModel
                     SetOperationContext(GetText("Cockpit.UnlockerStepPackage"), modPackageDirectory);
                     try
                     {
-                        package = ModPackage.Read(modPackageDirectory!, proxy!, token);
+                        package = timing.Measure("package", () => ModPackage.Read(modPackageDirectory!, proxy!, token));
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -491,8 +578,8 @@ public sealed partial class LibraryViewModel
                     SetOperationContext(GetText("Cockpit.UnlockerStepCopy", exeDirectory), exeDirectory);
                     try
                     {
-                        return service.Install(target, exe, Path.GetRelativePath(target.Root, fg.Path), package,
-                            modReleaseTag ?? "SM86", modReleaseTag, newerOnly, token, overwriteUnmanaged);
+                        return timing.Measure("install", () => service.Install(target, exe, Path.GetRelativePath(target.Root, fg.Path), package,
+                            modReleaseTag ?? "SM86", modReleaseTag, newerOnly, token, overwriteUnmanaged));
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -503,7 +590,7 @@ public sealed partial class LibraryViewModel
                 try
                 {
                     SetOperationContext(GetText("Cockpit.UnlockerStepRefresh"), target.Root);
-                    await RefreshGameInventoryAsync(game, exe);
+                    await timing.MeasureAsync("refresh", () => RefreshGameInventoryTargetedAsync(game, exeDirectory));
                 }
                 catch (Exception refreshError) when (refreshError is IOException or UnauthorizedAccessException)
                 {
@@ -511,6 +598,8 @@ public sealed partial class LibraryViewModel
                 }
 
                 RefreshModCockpit(force: true);
+                timing.Log();
+                Notes = [.. Notes.TakeLast(199), timing.Summary()];
                 Percent = 100;
                 Toast = Status = id is null ? Message("Cockpit.FilesAreAlreadyUpToDateOr") :
                     remove ? Message("Cockpit.UnlockerRemoved") : newerOnly ? Message("Cockpit.UpdatedUnlockerTo", modReleaseTag) : Message("Cockpit.UnlockerInstalled");
@@ -659,7 +748,8 @@ public sealed partial class LibraryViewModel
 
     private async Task FetchUnlockerAsync(CancellationToken token)
     {
-        var release = await UnlockerDownloads().GetLatestAsync(token);
+        var progress = CreateThrottledTransferProgress(token);
+        var release = await UnlockerDownloads().GetLatestAsync(progress, token);
         SelectModPackage(release.Directory, release.Proxies, release.Tag);
         NotifyCatalogSummary();
         try { await EnforceCatalogCacheLimitAsync(token); }
@@ -682,29 +772,49 @@ public sealed partial class LibraryViewModel
         unlocker = null;
         unlockerUpdatesPaused = false;
         optiInstalledProxy = null;
+        var version = ++modCockpitVersion;
         if (game is not null && executable is not null)
         {
-            try
-            {
-                var target = InstallationFor(game);
-                var exe = target.Executables[0];
-                var revision = ManagedMods().History(target, exe).FirstOrDefault()?.Mod;
-                unlocker = revision?.Version;
-                unlockerUpdatesPaused = revision?.UpdatesPaused == true;
-                if (unlocker?.Proxy is { } activeProxy &&
-                    ModProxies.FirstOrDefault(p => p.Equals(activeProxy, StringComparison.OrdinalIgnoreCase)) is { } matchingProxy)
-                    SelectedModProxy = matchingProxy;
-                else if (SelectedLibraryGame?.Proxy is { Length: > 0 } gameProxy &&
-                    ModProxies.FirstOrDefault(p => p.Equals(gameProxy, StringComparison.OrdinalIgnoreCase)) is { } rowProxy)
-                    SelectedModProxy = rowProxy;
-                if (InstalledOpti(target, exe) is { } installed)
-                    optiInstalledProxy = Path.GetFileName(new OptiScalerService(CreateTransactions()).InstalledProxy(installed));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-            { Notes = [.. Notes, e.Message]; }
+            var target = InstallationFor(game);
+            var exe = target.Executables[0];
+            var gameProxy = SelectedLibraryGame?.Proxy;
+            _ = RefreshModCockpitAsync(version, target, exe, gameProxy);
         }
         NotifyUnlockerCard();
         NotifyOptiCard();
+    }
+
+    private async Task RefreshModCockpitAsync(int version, Installation target, string exe, string? gameProxy)
+    {
+        try
+        {
+            var state = await Task.Run(() =>
+            {
+                var revision = ManagedMods().History(target, exe).FirstOrDefault()?.Mod;
+                string? optiProxyName = null;
+                if (InstalledOpti(target, exe) is { } installed)
+                    optiProxyName = Path.GetFileName(new OptiScalerService(CreateTransactions()).InstalledProxy(installed));
+                return (Version: revision?.Version, Paused: revision?.UpdatesPaused == true, OptiProxy: optiProxyName);
+            });
+            if (version != modCockpitVersion) return;
+            unlocker = state.Version;
+            unlockerUpdatesPaused = state.Paused;
+            if (unlocker?.Proxy is { } activeProxy &&
+                ModProxies.FirstOrDefault(p => p.Equals(activeProxy, StringComparison.OrdinalIgnoreCase)) is { } matchingProxy)
+                SelectedModProxy = matchingProxy;
+            else if (gameProxy is { Length: > 0 } &&
+                ModProxies.FirstOrDefault(p => p.Equals(gameProxy, StringComparison.OrdinalIgnoreCase)) is { } rowProxy)
+                SelectedModProxy = rowProxy;
+            optiInstalledProxy = state.OptiProxy;
+            NotifyUnlockerCard();
+            NotifyOptiCard();
+            CommandManager.InvalidateRequerySuggested();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            if (version == modCockpitVersion)
+                Notes = [.. Notes, e.Message];
+        }
     }
 
     private void NotifyUnlockerCard()

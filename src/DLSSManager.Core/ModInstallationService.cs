@@ -37,10 +37,36 @@ public sealed record ModPackage(string Proxy, IReadOnlyList<ModPackageFile> File
     {
         if (!DllDetectionService.IsProxy(proxy)) throw new IOException(GetText("ModInstallationService.UnknownSM86Proxy"));
         var root = SafePaths.Root(source);
+        var proxyRelative = backupLayout || proxy.Equals("version.dll", StringComparison.OrdinalIgnoreCase)
+            ? proxy : "alternatives/" + proxy;
+
+        if (!backupLayout && ModDownloadService.TryReadManifest(root, token) is { } manifest)
+        {
+            var byRelative = manifest.Files.ToDictionary(f => f.RelativePath, StringComparer.OrdinalIgnoreCase);
+            if (byRelative.TryGetValue(proxyRelative, out var proxyEntry) &&
+                byRelative.TryGetValue("dlssg_sm86.ini", out var iniEntry))
+            {
+                var cachedFiles = new List<ModPackageFile>
+                {
+                    new(proxy, SafePaths.Child(root, proxyEntry.RelativePath), proxyEntry.Sha256),
+                    new("dlssg_sm86.ini", SafePaths.Child(root, iniEntry.RelativePath), iniEntry.Sha256)
+                };
+                foreach (var entry in manifest.Files)
+                {
+                    if (entry.RelativePath.StartsWith("dlssg_sm86/", StringComparison.OrdinalIgnoreCase) &&
+                        entry.RelativePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                        cachedFiles.Add(new(entry.RelativePath, SafePaths.Child(root, entry.RelativePath), entry.Sha256));
+                }
+                var cachedPaths = cachedFiles.Select(f => f.RelativePath.Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (cachedPaths.IsSupersetOf(["dlssg_sm86/backend/sm86_backend.dll", "dlssg_sm86/kernels/fg_kernels.dll",
+                        "dlssg_sm86/runtime/nvngx_dlssg.dll"]))
+                    return new(proxy, cachedFiles);
+            }
+        }
+
         var mod = SafePaths.Child(root, "dlssg_sm86");
         var files = new List<ModPackageFile>();
-        Add(proxy, SafePaths.Child(root, backupLayout || proxy.Equals("version.dll", StringComparison.OrdinalIgnoreCase)
-            ? proxy : "alternatives/" + proxy));
+        Add(proxy, SafePaths.Child(root, proxyRelative));
         Add("dlssg_sm86.ini", SafePaths.Child(root, "dlssg_sm86.ini"));
 
         var pending = new Stack<string>();
@@ -48,7 +74,6 @@ public sealed record ModPackage(string Proxy, IReadOnlyList<ModPackageFile> File
         while (pending.TryPop(out var directory))
         {
             token.ThrowIfCancellationRequested();
-            SafePaths.RejectLinks(directory);
             foreach (var path in Directory.EnumerateFileSystemEntries(directory))
             {
                 var attributes = SafePaths.Attributes(path) ?? throw new IOException(GetText("ModInstallationService.AnSM86PackageFileIsMissing"));
@@ -70,15 +95,36 @@ public sealed record ModPackage(string Proxy, IReadOnlyList<ModPackageFile> File
         {
             if (path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
             {
-                var metadata = DllDetectionService.Inspect(path, token);
-                if (!metadata.IsDll || metadata.Machine != Machine.Amd64)
-                    throw new IOException(GetText("ModInstallationService.SM86PackageFileIsNotAnX64", relative));
-                files.Add(new(relative, path, metadata.Sha256));
+                var sha256 = InspectAmd64DllAndHash(path, relative, token);
+                files.Add(new(relative, path, sha256));
             }
             else
                 files.Add(new(relative, path, DurableFiles.Hash(path, token) ??
                     throw new IOException(GetText("ModInstallationService.SM86PackageFileMissing", relative))));
         }
+    }
+
+    private static string InspectAmd64DllAndHash(string path, string relative, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        SafePaths.RejectLinks(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            DurableFiles.StreamBufferSize, FileOptions.SequentialScan);
+        var isAmd64Dll = false;
+        using (var pe = new PEReader(stream, PEStreamOptions.LeaveOpen))
+        {
+            try
+            {
+                var headers = pe.PEHeaders;
+                isAmd64Dll = headers.PEHeader is not null &&
+                    headers.CoffHeader.Machine == Machine.Amd64 &&
+                    headers.CoffHeader.Characteristics.HasFlag(Characteristics.Dll);
+            }
+            catch (BadImageFormatException) { }
+        }
+        if (!isAmd64Dll)
+            throw new IOException(GetText("ModInstallationService.SM86PackageFileIsNotAnX64", relative));
+        return DurableFiles.Hash(stream, token);
     }
 }
 

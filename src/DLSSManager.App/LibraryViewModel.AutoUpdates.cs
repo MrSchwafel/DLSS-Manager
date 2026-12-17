@@ -211,10 +211,11 @@ public sealed partial class LibraryViewModel
             {
                 var game = target.Game;
                 var exe = game.Executables[0];
+                var exeDirectory = Path.GetDirectoryName(SafePaths.Child(game.Root, exe))!;
                 var frames = RecommendedFrames(target.Row.Title);
                 var changed = await Task.Run(() =>
                 {
-                    GameScanner.RequireModifiable(game.Root, token);
+                    GameScanner.RequireModifiableTargeted(game.Root, exeDirectory, token);
                     if (unlockerPackage is not null)
                     {
                         var package = ModPackage.Read(unlockerPackage.Directory, target.Proxy, token);
@@ -225,7 +226,7 @@ public sealed partial class LibraryViewModel
                 }, token);
                 if (!changed) return;
                 result.Updated++;
-                await RefreshGameInventoryAsync(target.Row.Inventory!, exe);
+                await RefreshGameInventoryTargetedAsync(target.Row.Inventory!, exeDirectory);
             });
         }
     }

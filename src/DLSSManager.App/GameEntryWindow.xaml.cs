@@ -26,7 +26,18 @@ public partial class GameEntryWindow : Window
     private void PickFolder(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog();
-        if (dialog.ShowDialog(this) == true) PathInput.Text = dialog.FolderName;
+        if (dialog.ShowDialog(this) != true) return;
+        PathInput.Text = dialog.FolderName;
+        if (TitleInput.Text.Trim().Length == 0)
+        {
+            var resolved = GameTitleResolver.Resolve(
+                dialog.FolderName,
+                null,
+                ExeInput.Text.Trim() is { Length: > 0 } exe ? exe : null,
+                OperatingSystem.IsWindows() ? GameTitleResolver.ReadUninstallEntries() : null,
+                NvidiaProfiles.ResolveProfileName);
+            if (!string.IsNullOrWhiteSpace(resolved)) TitleInput.Text = resolved;
+        }
     }
 
     private string DefaultProxy { get; }
@@ -34,9 +45,28 @@ public partial class GameEntryWindow : Window
     private void PickExe(object sender, RoutedEventArgs e)
     {
         Pick(ExeInput, GetText("GameEntry.ProgramsExe"));
-        if (ExeInput.Text.Length == 0 || PathInput.Text.Length != 0) return;
-        PathInput.Text = Path.GetDirectoryName(ExeInput.Text);
-        if (TitleInput.Text.Length == 0) TitleInput.Text = Path.GetFileNameWithoutExtension(ExeInput.Text);
+        if (ExeInput.Text.Length == 0) return;
+        if (PathInput.Text.Length == 0)
+            PathInput.Text = Path.GetDirectoryName(ExeInput.Text) ?? "";
+        var folder = (PathInput.Text ?? "").Trim();
+        var folderName = folder.Length > 0 ? Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)) : "";
+        var currentTitle = TitleInput.Text.Trim();
+        if (currentTitle.Length == 0 || (folderName.Length > 0 && currentTitle.Equals(folderName, StringComparison.OrdinalIgnoreCase)))
+        {
+            var resolved = folder.Length > 0
+                ? GameTitleResolver.Resolve(
+                    folder,
+                    null,
+                    ExeInput.Text,
+                    OperatingSystem.IsWindows() ? GameTitleResolver.ReadUninstallEntries() : null,
+                    NvidiaProfiles.ResolveProfileName)
+                : null;
+            if (!string.IsNullOrWhiteSpace(resolved) &&
+                !resolved.Equals(folderName, StringComparison.OrdinalIgnoreCase))
+                TitleInput.Text = resolved;
+            else if (currentTitle.Length == 0)
+                TitleInput.Text = Path.GetFileNameWithoutExtension(ExeInput.Text);
+        }
     }
     private void PickIcon(object sender, RoutedEventArgs e) => Pick(IconInput, LibraryRow.IconFilter);
 

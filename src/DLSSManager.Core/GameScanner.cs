@@ -210,7 +210,6 @@ public sealed class GameScanner(string cacheDirectory)
                     Report(folder);
                     try
                     {
-                        SafePaths.RejectLinks(folder);
                         foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos())
                         {
                             token.ThrowIfCancellationRequested();
@@ -335,6 +334,107 @@ public sealed class GameScanner(string cacheDirectory)
         }
     }
 
+    public ScanGame RefreshModDirectory(ScanGame existing, string targetDirectory, CancellationToken token = default)
+    {
+        var root = SafePaths.Root(existing.Root.Path);
+        var target = SafePaths.Root(targetDirectory);
+        if (!SafePaths.Contains(root, target) || !Directory.Exists(target))
+            return existing;
+
+        var cacheRoot = SafePaths.Root(cacheDirectory);
+        Directory.CreateDirectory(cacheRoot);
+        var cachePath = SafePaths.Child(cacheRoot, "scan-cache-v4.json");
+        Dictionary<string, CacheEntry> cache = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (File.Exists(cachePath))
+                cache = new(JsonSerializer.Deserialize<Dictionary<string, CacheEntry>>(File.ReadAllText(cachePath))!,
+                    StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException) { }
+
+        var modSubDir = Path.Combine(target, "dlssg_sm86");
+        var refreshedDlls = new List<DllFinding>();
+        var optiPresentInTarget = false;
+        var cacheModified = false;
+
+        var foldersToScan = new Stack<(string Dir, bool IsModTree)>();
+        foldersToScan.Push((target, false));
+        while (foldersToScan.TryPop(out var current))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Directory.Exists(current.Dir)) continue;
+            try
+            {
+                var hasOptiIni = !current.IsModTree && File.Exists(Path.Combine(current.Dir, "OptiScaler.ini"));
+                foreach (var item in new DirectoryInfo(current.Dir).EnumerateFileSystemInfos())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                    if (item is DirectoryInfo dirInfo)
+                    {
+                        if (current.IsModTree || dirInfo.Name.Equals("dlssg_sm86", StringComparison.OrdinalIgnoreCase))
+                            foldersToScan.Push((dirInfo.FullName, true));
+                        continue;
+                    }
+                    if (item is not FileInfo file) continue;
+                    if (!current.IsModTree && (file.Name.Equals("OptiScaler.dll", StringComparison.OrdinalIgnoreCase) ||
+                        (hasOptiIni && DllDetectionService.IsProxy(file.Name) &&
+                            (FileVersionInfo.GetVersionInfo(file.FullName).ProductName ?? "")
+                                .Contains("OptiScaler", StringComparison.OrdinalIgnoreCase))))
+                        optiPresentInTarget = true;
+
+                    if (DllDetectionService.Classify(file.Name, current.IsModTree) is { } kind)
+                    {
+                        var size = file.Length;
+                        var modified = file.LastWriteTimeUtc;
+                        var created = file.CreationTimeUtc;
+                        DllMetadata? metadata = null;
+                        if (cache.TryGetValue(file.FullName, out var entry) && entry?.Metadata is not null &&
+                            entry.Size == size && entry.ModifiedUtc == modified && entry.CreatedUtc == created)
+                        {
+                            metadata = entry.Metadata;
+                        }
+                        else
+                        {
+                            try { metadata = DllDetectionService.Inspect(file.FullName, token); }
+                            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+                            if (metadata is not null)
+                            {
+                                cache[file.FullName] = new(size, modified, created, metadata);
+                                cacheModified = true;
+                            }
+                        }
+                        var backup = new FileInfo(file.FullName + ".bak");
+                        var hasBackup = !current.IsModTree && DllDetectionService.UpscalerKind(file.Name) is "SR" or "FG" or "RR" or "XeSS" or "FSR" &&
+                            backup.Exists && !backup.Attributes.HasFlag(FileAttributes.ReparsePoint);
+                        refreshedDlls.Add(new(file.FullName, kind, current.IsModTree, size, modified, metadata, hasBackup,
+                            hasBackup ? backup.Length : 0, hasBackup ? backup.LastWriteTimeUtc : null));
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        if (cacheModified)
+        {
+            try { DurableFiles.Json(cachePath, cache, overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        bool InRefreshedScope(string filePath)
+        {
+            var dir = Path.GetDirectoryName(filePath);
+            if (dir is null) return false;
+            return StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(dir), target) ||
+                SafePaths.Contains(modSubDir, filePath);
+        }
+
+        var mergedDlls = existing.Dlls.Where(d => !InRefreshedScope(d.Path)).Concat(refreshedDlls).ToArray();
+        var optiPresentElsewhere = existing.OptiScalerPresent && existing.Dlls.Any(d => !InRefreshedScope(d.Path) && d.Kind == "OptiScaler");
+        return existing with { Dlls = mergedDlls, OptiScalerPresent = optiPresentInTarget || optiPresentElsewhere };
+    }
+
     public static void RequireModifiable(string path, CancellationToken token, IReadOnlyCollection<string>? acknowledged = null)
     {
         var root = SafePaths.Root(path);
@@ -343,7 +443,6 @@ public sealed class GameScanner(string cacheDirectory)
         while (folders.TryPop(out var folder))
         {
             token.ThrowIfCancellationRequested();
-            SafePaths.RejectLinks(folder);
             foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos())
             {
                 token.ThrowIfCancellationRequested();
@@ -351,6 +450,30 @@ public sealed class GameScanner(string cacheDirectory)
                     throw new IOException(GetText("GameScanner.DetectedDLLUpdatesAndModInstallationsAre", name));
                 if (item is DirectoryInfo && !item.Attributes.HasFlag(FileAttributes.ReparsePoint))
                     folders.Push(item.FullName);
+            }
+        }
+    }
+
+    public static void RequireModifiableTargeted(string rootPath, string targetDirectory, CancellationToken token,
+        IReadOnlyCollection<string>? acknowledged = null)
+    {
+        var root = SafePaths.Root(rootPath);
+        var target = SafePaths.Root(targetDirectory);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
+        if (SafePaths.Contains(root, target))
+        {
+            for (var current = target; current is not null && SafePaths.Contains(root, current); current = Path.GetDirectoryName(current))
+                directories.Add(current);
+        }
+        foreach (var dir in directories)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Directory.Exists(dir)) continue;
+            foreach (var item in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+            {
+                token.ThrowIfCancellationRequested();
+                if (AntiCheatName(item.Name) is { } name && acknowledged?.Contains(name) != true)
+                    throw new IOException(GetText("GameScanner.DetectedDLLUpdatesAndModInstallationsAre", name));
             }
         }
     }
