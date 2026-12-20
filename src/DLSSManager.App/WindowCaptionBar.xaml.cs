@@ -19,6 +19,13 @@ public partial class WindowCaptionBar : UserControl
 
     public static void SetUseCustomCaption(Window window, bool value) => window.SetValue(UseCustomCaptionProperty, value);
 
+    public static readonly DependencyProperty ShowUiModeToggleProperty = DependencyProperty.RegisterAttached(
+        "ShowUiModeToggle", typeof(bool), typeof(WindowCaptionBar), new PropertyMetadata(false));
+
+    public static bool GetShowUiModeToggle(Window window) => (bool)window.GetValue(ShowUiModeToggleProperty);
+
+    public static void SetShowUiModeToggle(Window window, bool value) => window.SetValue(ShowUiModeToggleProperty, value);
+
     private static void OnUseCustomCaptionChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
         var window = (Window)target;

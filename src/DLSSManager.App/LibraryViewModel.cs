@@ -40,6 +40,10 @@ public sealed record LibraryRow(string Title, string Path, string Proxy, string 
     public bool HasBackup => Inventory?.Dlls.Any(d => d.HasOriginalBackup) == true;
     public string StateKey => Ignored ? "Library.Excluded" : Modified ? "Library.ModDetected" :
         HasBackup ? "Library.BackupAvailable" : Inventory is null ? "Library.ScanPending" : "Library.InventoryChecked";
+    public string SimpleStatusKey => Ignored ? "Library.Excluded" : Inventory?.AntiCheat is { Length: > 0 } ? "SimpleMode.StatusProtected" :
+        UpdateAvailable ? "SimpleMode.StatusUpdateAvailable" : Modified ? "SimpleMode.StatusActive" : "SimpleMode.StatusReady";
+    public string SimpleStatusKind => Ignored ? "Muted" : Inventory?.AntiCheat is { Length: > 0 } ? "Warning" :
+        UpdateAvailable ? "Update" : Modified ? "Active" : "Ready";
     private bool Has(string kind) => Inventory?.Dlls.Any(d => d.Kind == kind && d.Metadata?.IsDll == true) == true;
     private DllFinding? NativeDll(string kind) =>
         Inventory?.Dlls.FirstOrDefault(d => !d.ModComponent && d.Kind == kind && d.Metadata?.IsDll == true);
@@ -364,6 +368,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
             SelectedJournal = value.FirstOrDefault(journal => journal.Id == selection) ?? value.FirstOrDefault();
             Notify(nameof(PendingJournalHeading));
             Notify(nameof(HasPendingJournals));
+            NotifySimpleGameState();
         }
     }
     public string PendingJournalHeading => GetText("Library.PendingTransactions", PendingJournals.Length);
@@ -1122,16 +1127,33 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
             var (userMessage, technicalLog) = DescribeOperationFailure(e);
             Notes = [.. Notes.TakeLast(199), technicalLog];
             Status = userMessage;
+            RecordSimpleErrorForSelectedGame(userMessage, technicalLog);
             var needsRecovery = e is AggregateException ||
                 e.InnerException is AggregateException ||
                 userMessage.Contains(GetText("FileTransactions.ARollbackIsPendingForThisInstallation"), StringComparison.OrdinalIgnoreCase);
             if (needsRecovery)
             {
                 SetTimedToast(Status, "Error", seconds: 12,
-                    actionLabel: Message("Cockpit.OpenRecovery"),
+                    actionLabel: IsSimpleMode ? Message("SimpleMode.RestoreBackup") : Message("Cockpit.OpenRecovery"),
                     action: () =>
                     {
+                        if (IsSimpleMode && SimpleRestoreAction.CanExecute(null))
+                        {
+                            SimpleRestoreAction.Execute(null);
+                            return Task.CompletedTask;
+                        }
+                        UiMode = ExpertUiMode;
                         SelectedTab = 2;
+                        return Task.CompletedTask;
+                    });
+            }
+            else if (IsSimpleMode)
+            {
+                SetTimedToast(Status, "Error", seconds: 10,
+                    actionLabel: Message("SimpleMode.OpenInExpert"),
+                    action: () =>
+                    {
+                        UiMode = ExpertUiMode;
                         return Task.CompletedTask;
                     });
             }

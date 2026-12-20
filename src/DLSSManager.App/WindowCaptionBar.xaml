@@ -1,9 +1,28 @@
 <UserControl x:Class="DLSSManager.App.WindowCaptionBar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="32" Focusable="False">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DLSSManager.App"
+             xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+             Height="32" Focusable="False">
     <Grid Background="{StaticResource CaptionBackground}">
         <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,6,0">
+                <Border VerticalAlignment="Center" Margin="0,0,10,0" Padding="2" CornerRadius="6"
+                        Background="#111419" BorderBrush="#2C3441" BorderThickness="1"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        ToolTip="{local:Loc UiMode.ToggleToolTip}"
+                        Visibility="{Binding Path=(local:WindowCaptionBar.ShowUiModeToggle), RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource ShowWhenTrue}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="{local:Loc UiMode.Expert}" Command="{Binding SetExpertMode}"
+                                Tag="{Binding IsExpertMode}" Style="{StaticResource CaptionModeSegmentButton}"
+                                ToolTip="{local:Loc UiMode.ExpertToolTip}"
+                                AutomationProperties.Name="{local:Loc UiMode.Expert}"/>
+                        <Button Content="{local:Loc UiMode.Simple}" Command="{Binding SetSimpleMode}"
+                                Tag="{Binding IsSimpleMode}" Style="{StaticResource CaptionModeSegmentButton}"
+                                ToolTip="{local:Loc UiMode.SimpleToolTip}"
+                                AutomationProperties.Name="{local:Loc UiMode.Simple}"/>
+                    </StackPanel>
+                </Border>
                 <Button Style="{StaticResource CaptionMinimizeButton}" Click="MinimizeWindow"/>
                 <Button Style="{StaticResource CaptionCloseButton}" Click="CloseWindow"/>
             </StackPanel>

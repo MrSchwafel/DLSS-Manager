@@ -28,7 +28,8 @@ public sealed record ManagerSettings(string[] ScanFolders, string DefaultProxy =
     string? GoogleSearchApiKey = null,
     string? GoogleSearchCx = null,
     string DriverTooltipStyle = nameof(global::DLSSManager.Core.DriverTooltipStyle.Compact),
-    int MaxLocalCatalogSizeMb = CatalogCacheService.DefaultMaxSizeMb);
+    int MaxLocalCatalogSizeMb = CatalogCacheService.DefaultMaxSizeMb,
+    string UiMode = "Expert");
 
 public sealed class GameLibraryService(string storage)
 {

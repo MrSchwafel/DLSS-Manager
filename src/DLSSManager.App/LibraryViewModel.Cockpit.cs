@@ -828,6 +828,7 @@ public sealed partial class LibraryViewModel
         Notify(nameof(UnlockerHint));
         Notify(nameof(HasUnlockerHint));
         Notify(nameof(UnlockerInstallToolTip));
+        NotifySimpleGameState();
     }
 
     private sealed record ModRelease(string tag_name, ReleaseAsset[] assets);

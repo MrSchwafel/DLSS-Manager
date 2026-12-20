@@ -242,6 +242,7 @@ public sealed partial class LibraryViewModel
         Notify(nameof(OptiHasFiles));
         Notify(nameof(OptiBadge));
         Notify(nameof(OptiInstallLabel));
+        NotifySimpleGameState();
     }
 
     public bool OverlayEnabled { get => overlay; private set { Set(ref overlay, value); Notify(nameof(OverlayStatus)); } }
@@ -317,6 +318,7 @@ public sealed partial class LibraryViewModel
         InitializeCockpitCommands();
         InitializeExecutableCommands();
         InitializeCatalogCacheCommands();
+        InitializeUiModeCommands();
         ToggleStartupScan = new Command(() => RunAsync(t => SaveSettingsAsync(settings with
             { ScanLaunchersOnStartup = !ScanLaunchersOnStartup }, t)), () => !IsBusy);
         ToggleAntiCheatFilter = new Command(() => RunAsync(t => SaveSettingsAsync(settings with
@@ -456,6 +458,9 @@ public sealed partial class LibraryViewModel
             driverTooltipSettingsReady = true;
             Notify(nameof(DriverPreviewStyle));
             Notify(nameof(CanChooseDriverTooltipStyle));
+            uiModeSettingsReady = true;
+            ApplyUiModeTransition(UiMode);
+            NotifyUiMode();
             lastScan = settings.LastScan;
             Notify(nameof(LastScanLabel));
             NotifyStorageSummary();
@@ -743,6 +748,7 @@ public sealed partial class LibraryViewModel
         NotifyOptiCard();
         NotifyStorageSummary();
         Notify(nameof(LibraryBadge));
+        NotifySimpleGameState();
     }
 
     private static bool IsSupportedUpscaler(DllFinding dll) =>

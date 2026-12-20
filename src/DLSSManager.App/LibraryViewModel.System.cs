@@ -544,7 +544,8 @@ public sealed partial class LibraryViewModel
             var updated = update(settings) with
             {
                 DriverTooltipStyle = DriverPreviewStyle.ToString(),
-                PreferredLanguage = preferredLanguage ?? settings.PreferredLanguage
+                PreferredLanguage = preferredLanguage ?? settings.PreferredLanguage,
+                UiMode = UiMode
             };
             await Task.Run(() => library.SaveSettings(updated), token);
             settings = updated;

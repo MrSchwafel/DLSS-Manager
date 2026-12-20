@@ -61,7 +61,7 @@ public partial class MainWindow : Window
         };
         Closing += async (_, args) =>
         {
-            if (model.DriverTooltipStyleSave.IsCompleted && model.LanguageSave.IsCompleted)
+            if (model.DriverTooltipStyleSave.IsCompleted && model.LanguageSave.IsCompleted && model.UiModeSave.IsCompleted)
                 return;
 
             args.Cancel = true;
@@ -69,8 +69,8 @@ public partial class MainWindow : Window
                 return;
 
             waitingForSettingsSave = true;
-            while (!model.DriverTooltipStyleSave.IsCompleted || !model.LanguageSave.IsCompleted)
-                await Task.WhenAll(model.DriverTooltipStyleSave, model.LanguageSave);
+            while (!model.DriverTooltipStyleSave.IsCompleted || !model.LanguageSave.IsCompleted || !model.UiModeSave.IsCompleted)
+                await Task.WhenAll(model.DriverTooltipStyleSave, model.LanguageSave, model.UiModeSave);
             waitingForSettingsSave = false;
             if (!closed)
                 Close();
