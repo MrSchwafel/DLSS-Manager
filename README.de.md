@@ -21,18 +21,19 @@
 <p align="center">
   <a href="docs/screenshots/library.png"><img src="docs/screenshots/library.png" alt="Spielebibliothek mit ausgewähltem Cyberpunk 2077 und den Versionen für DLSS, Frame Generation und Ray Reconstruction" width="1080"></a>
   <br>
-  <sub>Spielebibliothek und Ansicht für ein einzelnes Spiel in DLSS Manager 1.0.0. Die Screenshots zeigen Beispieldaten.</sub>
+  <sub>Spielebibliothek und Ansicht für ein einzelnes Spiel in DLSS Manager. Die Screenshots zeigen Beispieldaten.</sub>
 </p>
 
 ## Was du damit machen kannst
 
 | Funktion | Beschreibung |
 | --- | --- |
-| **Spiele finden** | Durchsuche Steam, Epic Games, Ubisoft Connect, GOG und Xbox / Game Pass. Ergänze bei Bedarf eigene Scanordner oder Spiele. |
-| **Upscaling-DLLs verwalten** | Prüfe und tausche DLLs für DLSS Super Resolution, Frame Generation, Ray Reconstruction, XeSS und FSR. Lade oder importiere Versionen und prüfe geplante Batch-Änderungen vor dem Anwenden. |
-| **Mods pro Spiel einrichten** | Installiere den FrameGen & MFG Unlocker (SM86) oder OptiScaler, wähle einen Proxy und konfiguriere globale Vorlagen und einzelne INI-Profile. |
-| **Originaldateien zurückholen** | Stelle Original-DLLs einzeln oder pro Spiel wieder her. Unter **Wiederherstellung** kannst du auch unterbrochene Dateivorgänge zurückrollen. |
-| **NVIDIA-Treiber verwalten** | Prüfe WHQL- und Hotfix-Releases, vergleiche die Release Notes und wähle bei Bedarf eine ältere Version für einen Downgrade. |
+| **Einfach- & Experten-Modus** | Wechsle direkt in der Titelleiste zwischen dem **Einfach-Modus** (Ein-Klick-**Auto-Optimieren**, automatische Mod-Schalter, Fehlerkarten nur bei Handlungsbedarf) und dem **Experten-Modus** (vollständige DLL-Tabellen, INI-Editor, Presets und Diagnose). |
+| **Spiele finden** | Durchsuche Steam, Epic Games, Ubisoft Connect, GOG und Xbox / Game Pass. Löst abgekürzte oder kryptische Spielordner automatisch offline auf (Launcher-Metadaten, Uninstall-Registry, NVIDIA-DRS-Profile, EXE-PE-Metadaten) und erkennt UE4/5-Shipping-EXEs zuverlässig. |
+| **Upscaling-DLLs verwalten** | Prüfe und tausche DLLs für DLSS Super Resolution, Frame Generation, Ray Reconstruction, XeSS und FSR. Lade oder importiere Versionen, prüfe Batch-Änderungen vor dem Anwenden und verwalte lokalen Katalog-Cache sowie Speicherlimit automatisch. |
+| **Mods pro Spiel einrichten** | Installiere den FrameGen & MFG Unlocker (SM86) oder OptiScaler, wähle automatisch sichere Proxys oder passe sie manuell an und konfiguriere globale Vorlagen sowie einzelne INI-Profile. |
+| **Originaldateien zurückholen** | Stelle Original-DLLs einzeln oder pro Spiel wieder her und rolle unterbrochene Dateivorgänge direkt auf der Spielkarte oder unter **Wiederherstellung** zurück. |
+| **NVIDIA-Treiber & App-Updates** | Prüfe WHQL- und Hotfix-Releases, vergleiche Release Notes, wähle ältere Versionen für einen Downgrade und installiere neue DLSS-Manager-Versionen direkt über den integrierten 1-Klick-In-App-Updater. |
 
 ## Ein Blick in die App
 
@@ -55,8 +56,8 @@ Auf einem deutschsprachigen Windows startet die App auf Deutsch, auf anderen Sys
 ## Erste Schritte
 
 1. Öffne **Scan**, um installierte Spiele zu finden, oder füge in der **Spielebibliothek** einen Eintrag hinzu.
-2. Wähle ein Spiel und klicke auf **DLLs scannen**. Bestätige die Spiel-EXE, falls mehrere Kandidaten zur Auswahl stehen.
-3. Suche im **DLL-Katalog** eine Ersatzversion und prüfe den Zielpfad in der Spielansicht, bevor du sie anwendest. Mit **Alle aktualisieren** öffnest du einen Batch-Plan zur Prüfung.
+2. Für den schnellsten Weg wechsle in der Titelleiste auf **Einfach** und klicke auf **Auto-Optimieren** (oder aktiviere **Frame Gen Unlocker** / **OptiScaler** mit einem Klick).
+3. Für volle Kontrolle im **Experten**-Modus wähle ein Spiel, klicke auf **DLLs scannen** (und bestätige bei Bedarf die Spiel-EXE) und suche im **DLL-Katalog** eine Ersatzversion oder öffne mit **Alle aktualisieren** einen Batch-Plan zur Prüfung.
 
 Die [Anleitung](docs/guides/usage.de.md) erklärt Paketprüfung, DLL- und Mod-Einstellungen, Wiederherstellung, Treibervorschau und Fehlerbehebung.
 
@@ -77,7 +78,7 @@ Verwende beim Packen eine Version, für die in `artifacts` noch kein ZIP liegt.
 
 ```powershell
 .\publish.ps1
-.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.0.zip
+.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.3.zip
 ```
 
 Der [Repository-Aufbau](docs/guides/usage.de.md#repository-aufbau) zeigt, wo Oberfläche, Kernlogik und Dokumentation liegen.

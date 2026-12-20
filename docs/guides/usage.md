@@ -6,7 +6,7 @@
 
 If a SHA-256 file accompanies the ZIP, run the following command in PowerShell with your package path and compare the result with the hash in that file.
 
-    Get-FileHash -Algorithm SHA256 .\DLSS-Manager-CSharp-win-x64-1.0.0.zip
+    Get-FileHash -Algorithm SHA256 .\DLSS-Manager-CSharp-win-x64-1.0.3.zip
 
 ## Requirements
 
@@ -18,15 +18,23 @@ If a SHA-256 file accompanies the ZIP, run the following command in PowerShell w
 
 ## Features
 
+### Simple Mode and Expert Mode
+
+- Switch between **Simple** and **Expert** mode at any time from the window title bar; your choice is saved across restarts.
+- **Simple Mode** focuses on one-click **Auto-Optimize** (targeted scan if needed, executable resolution, recommended upscaling DLL updates with automatic backups, updates for installed managed mods, and DLSSdb frame presets) plus one-click toggles for **Frame Gen Unlocker (SM86)** and **OptiScaler** with automatic proxy and INI handling.
+- Contextual error and conflict cards surface issues only when needed and offer direct **Retry**, **Restore backup**, **Copy details**, and **Open in Expert** actions.
+
 ### Game library and scanning
 
-- Launcher discovery and optional launch-time scanning, manual paths and game entries, exclusions, an executable blocklist and explicit executable selection.
+- Launcher discovery and optional launch-time scanning, manual paths and game entries, exclusions, an executable blocklist and explicit executable selection (with automatic Unreal Engine 4/5 `Binaries\Win64` / `Binaries\WinGDK` shipping executable preference over root bootstrappers).
+- Automatic offline game title resolution for abbreviated or cryptic game folders using a prioritized fallback chain (Ubisoft Connect / Xbox `MicrosoftGame.config` metadata, Windows Uninstall registry, NVIDIA DRS profile lookup via `nvapi64.dll`, and executable PE `FileVersionInfo`), while keeping official Steam/Epic/GOG titles and manual renames intact.
 - Detection of DLSS Super Resolution (**SR**, `nvngx_dlss.dll`), Frame Generation (**FG**, `nvngx_dlssg.dll`), Ray Reconstruction (**RR**, `nvngx_dlssd.dll`), XeSS and FSR. The scan records DLL paths in subfolders, including copies next to the game binary or under Unreal Engine plugins. Review the exact path when several copies exist.
 - Live search by title and path, a launcher/status filter, colored badges and counted chips for **Alle Spiele**, **Mit DLSS**, **Mit FrameGen**, **DLL geändert**, **FG & MFG Unlocker** and **OptiScaler**. **DLL geändert** reflects a detected original-DLL backup.
 
 ### DLL catalog and updates
 
 - Online catalog and local cache, numeric version comparison, SHA-256 for locally verified files and local x64 DLL import. Verification depends on the source and file type.
+- Automatic local cache retention keeps the **3 newest local versions per DLL type** (preserving pinned batch targets and manual imports), cleans up stale mod archives, and supports a configurable **local catalog storage limit (MB)** plus manual cleanup under **Settings → Paths and backups**.
 - Replace individual files or review multiple games in a batch. **Batch-Ziel** lets you pin a locally available catalog version per DLL type. Running games and other ineligible entries are skipped or deferred.
 - Independently enable optional background updates for DLLs, SM86 and OptiScaler in Settings.
 
@@ -56,7 +64,7 @@ Choose the style in **Einstellungen → Treiber & Cache → Treiber-Vorschau (Ho
 
 - Read or change existing NVIDIA application profiles through **Profi-Tweaks & Presets**. The game-specific DLSS indicator applies when launching directly from the manager. The global indicator uses the NVIDIA registry setting.
 - The dark tray menu opens the app or settings, scans games, syncs the catalog and databases, checks for app updates and opens the data/backup location. Minimize to the tray or launch with `--minimized`. Windows autostart is optional.
-- **Werkzeuge** (Tools) includes a GitHub release check and diagnostic export. Install manager updates from a release package manually.
+- **Werkzeuge** (Tools) includes a GitHub release check and diagnostic export. When a newer GitHub release is available, you can install it directly with the built-in **1-click In-App Self-Updater** (downloads the official release ZIP, verifies its SHA-256 checksum, manifest and x64 PE executable, swaps the binary atomically, and restarts while preserving `--portable`).
 
 ## Troubleshooting
 

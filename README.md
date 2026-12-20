@@ -21,18 +21,19 @@
 <p align="center">
   <a href="docs/screenshots/library-en.png"><img src="docs/screenshots/library-en.png" alt="Game library with Cyberpunk 2077 selected and its DLSS, Frame Generation and Ray Reconstruction versions displayed" width="1080"></a>
   <br>
-  <sub>Game library and per-game controls in DLSS Manager 1.0.0. Screenshots use sample data.</sub>
+  <sub>Game library and per-game controls in DLSS Manager. Screenshots use sample data.</sub>
 </p>
 
 ## What you can do
 
 | Feature | What it does |
 | --- | --- |
-| **Find your games** | Scan Steam, Epic Games, Ubisoft Connect, GOG and Xbox / Game Pass. Add games and scan folders manually when needed. |
-| **Manage upscaling DLLs** | Inspect and swap DLSS Super Resolution, Frame Generation, Ray Reconstruction, XeSS and FSR. Download or import versions and review batch changes before applying them. |
-| **Set up mods per game** | Install the FrameGen & MFG Unlocker (SM86) or OptiScaler, choose a proxy and configure global templates and individual INI profiles. |
-| **Recover original files** | Restore original DLL backups individually or by game, and roll back interrupted file operations from **Recovery**. |
-| **Manage NVIDIA drivers** | Review WHQL and Hotfix releases, compare driver notes and select a previous version for a downgrade. |
+| **Simple & Expert modes** | Switch instantly in the title bar between **Simple Mode** (1-click **Auto-Optimize**, automatic mod toggles, action-only error cards) and **Expert Mode** (full DLL tables, INI editor, presets and diagnostics). |
+| **Find your games** | Scan Steam, Epic Games, Ubisoft Connect, GOG and Xbox / Game Pass. Automatically resolves abbreviated or cryptic game folders offline (launcher metadata, Uninstall registry, NVIDIA DRS profiles, PE metadata) and reliably picks UE4/5 shipping executables. |
+| **Manage upscaling DLLs** | Inspect and swap DLSS Super Resolution, Frame Generation, Ray Reconstruction, XeSS and FSR. Download or import versions, review batch changes before applying them and automatically manage local catalog cache retention and storage limits. |
+| **Set up mods per game** | Install the FrameGen & MFG Unlocker (SM86) or OptiScaler, prioritize safe proxies automatically or choose one manually, and configure global templates and individual INI profiles. |
+| **Recover original files** | Restore original DLL backups individually or by game, and roll back interrupted file operations directly from the game card or **Recovery**. |
+| **Manage NVIDIA drivers & app updates** | Review WHQL and Hotfix releases, compare driver notes, select a previous version for a downgrade and install new DLSS Manager releases with the built-in 1-click verified self-updater. |
 
 ## A closer look
 
@@ -54,9 +55,9 @@ The app uses German on German Windows installations and English on other systems
 
 ## Quick start
 
-1. Open **Scan** to discover games, or add a game manually in **Spielebibliothek**.
-2. Select a game and choose **DLLs scannen**. Confirm the game executable if there are multiple candidates.
-3. Open **DLL-Katalog** to find a replacement, then check the target path in the game view before applying it. **Alle aktualisieren** opens a batch plan for review.
+1. Open **Scan** to discover games, or add a game manually in the **Game Library**.
+2. For a streamlined workflow, switch to **Simple** mode in the title bar and click **Auto-Optimize** (or toggle **Frame Gen Unlocker** / **OptiScaler** with one click).
+3. For full control in **Expert** mode, select a game and choose **Scan DLLs**, confirm the game executable if there are multiple candidates, then browse the **DLL Catalog** or use **Update all** to review a batch plan before applying it.
 
 The [user guide](docs/guides/usage.md) covers package verification, DLL and mod settings, recovery, driver previews, and troubleshooting.
 
@@ -77,7 +78,7 @@ To package the app, use a version with no existing ZIP in `artifacts`.
 
 ```powershell
 .\publish.ps1
-.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.0.zip
+.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.3.zip
 ```
 
 See the [repository layout](docs/guides/usage.md#repository-layout) for the app, core and documentation paths.
