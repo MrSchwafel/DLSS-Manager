@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-06T11:47:51Z",
+  "updatedAtUtc": "2026-12-18T02:15:09Z",
   "hotfixes": [
     {
       "version": "621.35",
@@ -89,6 +89,17 @@
       "summary": "NVIDIA GeForce Hotfix 581.94 Addresses Windows 11 Game Performance Bug - TechPowerUp",
       "sha256": "",
       "directUrl": "https://international.download.nvidia.com/Windows/581.94hf/581.94-desktop-notebook-win10-win11-64bit-international-dch.hf.exe"
+    },
+    {
+      "version": "576.66",
+      "series": "5xx",
+      "releaseDate": "2025-06-03",
+      "title": "GeForce Hotfix Display Driver version 576.66",
+      "pageUrl": "https://news.google.com/rss/articles/CBMitgFBVV95cUxNZ2FGR0VDZ2RyQXpRSjRHanAyUUMwRWZHTFNuTnItaTNORmRiWGNILUoxT0NwTHg5U2E1MEJ0Z0FFTHhETjJYbGRaRU52TkN1X19fZGpPaFFnN09fQzVBcE5uVDBFeDl3X1hhRjlYanNfdlNXZnZkWVlaejBPNkpzdXZZWW1EVlpZSnp1NkFxSW41SklnT1R0UzUwZDc2eVlJQmRTcDZrSGRuUHhXeDl6WkFhYm0zZw?oc=5",
+      "forumUrl": "https://www.nvidia.com/en-us/geforce/forums/game-ready-drivers/13/",
+      "summary": "NVIDIA releases GeForce Hotfix 576.66 drivers fixing crashes and bugs in several games - VideoCardz.com",
+      "sha256": "",
+      "directUrl": "https://international.download.nvidia.com/Windows/576.66hf/576.66-desktop-notebook-win10-win11-64bit-international-dch.hf.exe"
     },
     {
       "version": "576.26",
