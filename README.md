@@ -7,7 +7,7 @@
 <p align="center"><strong>Manage upscaling, Frame Generation and NVIDIA drivers from one Windows app.</strong></p>
 
 <p align="center">
-  Windows x64 · C# / WPF · English and German interface<br>
+  Windows x64 · C# / WPF · 10 UI languages (EN, DE, FR, ES, PL, IT, PT, ZH, JA, KO)<br>
   <strong>English</strong> · <a href="README.de.md">Deutsch</a>
 </p>
 
@@ -28,12 +28,13 @@
 
 | Feature | What it does |
 | --- | --- |
-| **Simple & Expert modes** | Switch instantly in the title bar between **Simple Mode** (1-click **Auto-Optimize**, automatic mod toggles, action-only error cards) and **Expert Mode** (full DLL tables, INI editor, presets and diagnostics). |
-| **Find your games** | Scan Steam, Epic Games, Ubisoft Connect, GOG and Xbox / Game Pass. Automatically resolves abbreviated or cryptic game folders offline (launcher metadata, Uninstall registry, NVIDIA DRS profiles, PE metadata) and reliably picks UE4/5 shipping executables. |
-| **Manage upscaling DLLs** | Inspect and swap DLSS Super Resolution, Frame Generation, Ray Reconstruction, XeSS and FSR. Download or import versions, review batch changes before applying them and automatically manage local catalog cache retention and storage limits. |
-| **Set up mods per game** | Install the FrameGen & MFG Unlocker (SM86) or OptiScaler, prioritize safe proxies automatically or choose one manually, and configure global templates and individual INI profiles. |
-| **Recover original files** | Restore original DLL backups individually or by game, and roll back interrupted file operations directly from the game card or **Recovery**. |
-| **Manage NVIDIA drivers & app updates** | Review WHQL and Hotfix releases, compare driver notes, select a previous version for a downgrade and install new DLSS Manager releases with the built-in 1-click verified self-updater. |
+| **Simple & Expert modes** | Switch instantly in the title bar between **Simple Mode** (1-click **Auto-Optimize** incl. DLSS 4 Transformer DRS preset, automatic mod toggles, action-only error cards) and **Expert Mode** (full DLL tables, INI editor, DLSS 4 DRS overrides, timeline, shareable profiles, and diagnostics). |
+| **Find & organize your games** | Auto-discover **Steam, Epic Games, Ubisoft Connect, GOG, Xbox / Game Pass, EA App, Battle.net, and Rockstar Games Launcher**. Resolves abbreviated folders offline, picks UE4/5 shipping EXEs, and supports **★ Favorites** and **persistent library filters** with inline counters. |
+| **Manage upscaling DLLs & Patch Guard** | Inspect and swap DLSS SR, FG, RR, XeSS and FSR with batch planning and local cache retention. **Patch Guard** detects game updates that overwrite managed DLLs and offers 1-click **Re-apply after patch** (per game or **Re-apply all**) while updating `.bak` originals. |
+| **DLSS 4 DRS overrides & Hardware Advisor** | Control NVIDIA DRS **DLSS SR Preset (Transformer J/K/Latest)**, **SR Scaling/DLAA**, **Ray Reconstruction Preset**, and **Multi-Frame Generation (2x/3x/4x)** per game — with 1-click **Apply recommended** and **Reset all**, backed by GPU/driver-aware recommendations. |
+| **Set up mods, timeline & profiles** | Install FrameGen & MFG Unlocker (SM86) or OptiScaler with safe proxy prioritization and INI inheritance. Track every change in the per-game **Change history (Timeline)** and export/import path-free **shareable `.dlssprofile.json` profiles**. |
+| **Recover files & clean caches** | View total backup storage size, restore originals individually or by game, safely clean `.bak` backups, roll back interrupted transactions, and clear **NVIDIA, DirectX, AMD & Intel shader caches** in one click. |
+| **Manage NVIDIA drivers & app updates** | Review WHQL and Hotfix releases, translate release notes via **DeepL (Free/Pro)** or **Google Translate**, downgrade to previous drivers, and install new DLSS Manager releases via the verified **1-click In-App Self-Updater**. |
 
 ## A closer look
 
@@ -48,7 +49,7 @@
 2. Extract the entire ZIP to a writable folder and start **DLSSManager.App.exe**. The ZIP includes the .NET Desktop Runtime.
 3. The default data folder is `Documents\DLSS Manager`. Choose another folder under **Settings** or run `DLSSManager.App.exe --portable` to use a `data` folder next to the executable.
 
-The app uses German on German Windows installations and English on other systems. Choose a language under **Settings → General → Language**.
+The app automatically matches your Windows display language (English, German, French, Spanish, Polish, Italian, Portuguese, Simplified Chinese, Japanese, or Korean). Switch languages anytime under **Settings → General → Language**.
 
 > [!WARNING]
 > **Use DLL replacements and proxy mods only with single-player games.** They can trigger anti-cheat systems. Detection can miss games.
@@ -78,7 +79,7 @@ To package the app, use a version with no existing ZIP in `artifacts`.
 
 ```powershell
 .\publish.ps1
-.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.3.zip
+.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.4.zip
 ```
 
 See the [repository layout](docs/guides/usage.md#repository-layout) for the app, core and documentation paths.

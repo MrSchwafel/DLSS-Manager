@@ -4,10 +4,24 @@ using System.Runtime.InteropServices;
 
 namespace DLSSManager.App;
 
+internal sealed record DlssDrsOverrides(
+    uint SrPreset = 0,
+    uint SrQuality = 0,
+    uint RrPreset = 0,
+    uint MfgCount = 0)
+{
+    public bool HasAnyOverride => SrPreset != 0 || SrQuality != 0 || RrPreset != 0 || MfgCount != 0;
+}
+
 internal static class NvidiaProfiles
 {
     private const uint Override = 0x10E41E01;
     private const uint Preset = 0x10E41DF3;
+    private const uint SrQualityOverride = 0x10E41DF7;
+    private const uint RrOverride = 0x10E41E02;
+    private const uint RrPresetSetting = 0x10E41DF4;
+    private const uint FgOverride = 0x10E41E03;
+    private const uint MfgCountSetting = 0x10E41DF6;
     private const int SettingNotFound = -160;
     private const int ExecutableNotFound = -166;
 
@@ -170,7 +184,74 @@ internal static class NvidiaProfiles
             throw new IOException(GetText("NvidiaProfiles.NoNVIDIAApplicationProfileWasFoundFor"));
     }
 
+    public static DlssDrsOverrides? ReadDlssOverrides(string executable) => WithProfileObject(executable, (session, profile) =>
+    {
+        var srPreset = ReadSetting(session, profile, Override)?.CurrentValue == 1
+            ? ReadSetting(session, profile, Preset)?.CurrentValue ?? 0u : 0u;
+        var srQuality = ReadSetting(session, profile, SrQualityOverride)?.CurrentValue ?? 0u;
+        var rrPreset = ReadSetting(session, profile, RrOverride)?.CurrentValue == 1
+            ? ReadSetting(session, profile, RrPresetSetting)?.CurrentValue ?? 0u : 0u;
+        var mfgCount = ReadSetting(session, profile, FgOverride)?.CurrentValue == 1
+            ? ReadSetting(session, profile, MfgCountSetting)?.CurrentValue ?? 0u : 0u;
+        return new DlssDrsOverrides(srPreset, srQuality, rrPreset, mfgCount);
+    });
+
+    public static void WriteDlssOverrides(string executable, DlssDrsOverrides overrides)
+    {
+        if (overrides.SrPreset > 15 && overrides.SrPreset != 0x00ffffff)
+            throw new ArgumentOutOfRangeException(nameof(overrides), "Invalid SR preset.");
+        if (overrides.RrPreset > 15 && overrides.RrPreset != 0x00ffffff)
+            throw new ArgumentOutOfRangeException(nameof(overrides), "Invalid RR preset.");
+        if (overrides.SrQuality > 5)
+            throw new ArgumentOutOfRangeException(nameof(overrides), "Invalid SR quality override.");
+        if (overrides.MfgCount > 3)
+            throw new ArgumentOutOfRangeException(nameof(overrides), "Invalid MFG count.");
+
+        if (WithProfile(executable, (session, profile) =>
+        {
+            if (overrides.SrPreset == 0) { Reset(Override); Reset(Preset); }
+            else { Set(Override, 1); Set(Preset, overrides.SrPreset); }
+
+            if (overrides.SrQuality == 0) Reset(SrQualityOverride);
+            else Set(SrQualityOverride, overrides.SrQuality);
+
+            if (overrides.RrPreset == 0) { Reset(RrOverride); Reset(RrPresetSetting); }
+            else { Set(RrOverride, 1); Set(RrPresetSetting, overrides.RrPreset); }
+
+            if (overrides.MfgCount == 0) { Reset(FgOverride); Reset(MfgCountSetting); }
+            else { Set(FgOverride, 1); Set(MfgCountSetting, overrides.MfgCount); }
+
+            Require(Resolve<SessionCall>(0xfcbc7e14)(session));
+            return 1u;
+
+            void Set(uint id, uint value)
+            {
+                var setting = EmptySetting();
+                setting.Id = id;
+                setting.CurrentValue = value;
+                Require(Resolve<SetSetting>(0x577dd202)(session, profile, ref setting));
+            }
+
+            void Reset(uint id)
+            {
+                if (ReadSetting(session, profile, id) is not { Location: 0 }) return;
+                var status = Resolve<DeleteSetting>(0xe4a26362)(session, profile, id);
+                if (status != SettingNotFound) Require(status);
+            }
+        }) is null)
+            throw new IOException(GetText("NvidiaProfiles.NoNVIDIAApplicationProfileWasFoundFor"));
+    }
+
+    public static void ResetDlssOverrides(string executable) =>
+        WriteDlssOverrides(executable, new DlssDrsOverrides());
+
     private static uint? WithProfile(string executable, Func<nint, nint, uint> action)
+    {
+        var boxed = WithProfileObject(executable, (s, p) => (object)action(s, p));
+        return boxed is uint v ? v : null;
+    }
+
+    private static T? WithProfileObject<T>(string executable, Func<nint, nint, T> action) where T : class
     {
         try
         {

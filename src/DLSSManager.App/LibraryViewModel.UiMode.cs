@@ -615,6 +615,43 @@ public sealed partial class LibraryViewModel
         if (rtx is not null)
             await ApplyDatabaseFramesAsync(token);
 
+        // 6. Apply recommended NVIDIA DRS DLSS 4 Transformer preset (Latest / Preset K) on RTX GPUs
+        var advice = HardwareAdvisorService.Evaluate(detectedGeForce?.Name ?? gpuDisplayName, detectedGeForce?.Version, game);
+        if (advice.RecommendedDrsPreset is { } recommendedPreset)
+        {
+            var hasSr = game.Dlls.Any(d => !d.ModComponent && d.Kind == "SR");
+            var hasRr = game.Dlls.Any(d => !d.ModComponent && d.Kind == "RR");
+            if ((hasSr || hasRr) && row.Executable.Length > 0)
+            {
+                try
+                {
+                    var exePath = ProfileExecutable(row);
+                    var currentDrs = await Task.Run(() => NvidiaProfiles.ReadDlssOverrides(exePath), token);
+                    if (currentDrs is not null)
+                    {
+                        var targetSr = hasSr && currentDrs.SrPreset == 0 ? recommendedPreset : currentDrs.SrPreset;
+                        var targetRr = hasRr && currentDrs.RrPreset == 0 ? recommendedPreset : currentDrs.RrPreset;
+                        if (targetSr != currentDrs.SrPreset || targetRr != currentDrs.RrPreset)
+                        {
+                            var updatedDrs = currentDrs with { SrPreset = targetSr, RrPreset = targetRr };
+                            await Task.Run(() => NvidiaProfiles.WriteDlssOverrides(exePath, updatedDrs), token);
+                            appliedCount++;
+                            var parts = new List<string>();
+                            if (targetSr != currentDrs.SrPreset) parts.Add("SR: Latest/Transformer");
+                            if (targetRr != currentDrs.RrPreset) parts.Add("RR: Latest/Transformer");
+                            RecordGameHistory(row.Path, "DRS", GetText("History.DrsOverridesSaved"),
+                                $"Auto-Optimize ({string.Join(", ", parts)})");
+                        }
+                    }
+                }
+                catch (IOException e)
+                {
+                    // Gracefully skip if NVAPI/Admin/profile is unavailable so Auto-Optimize still succeeds.
+                    Notes = [.. Notes, $"Auto-Optimize DRS: {e.Message}"];
+                }
+            }
+        }
+
         RefreshModCockpit(force: true);
         RefreshInspector();
         NotifySimpleGameState();

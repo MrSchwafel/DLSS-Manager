@@ -65,21 +65,28 @@ public sealed class DriverSummaryTranslator
     private readonly HttpClient client;
     private readonly string? cacheFilePath;
     private readonly Func<string?>? apiKeyProvider;
+    private readonly Func<string?>? deepLApiKeyProvider;
+    private readonly Func<string?>? providerPreference;
     private readonly Func<DateTimeOffset> clock;
     private readonly ConcurrentDictionary<string, string> memoryCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim ioLock = new(1, 1);
     private bool cacheLoaded;
     private DateTimeOffset? blockedUntilUtc;
+    private DateTimeOffset? deepLBlockedUntilUtc;
 
     public DriverSummaryTranslator(
         HttpClient client,
         string? cacheFilePath = null,
         Func<string?>? apiKeyProvider = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Func<string?>? deepLApiKeyProvider = null,
+        Func<string?>? providerPreference = null)
     {
         this.client = client;
         this.cacheFilePath = cacheFilePath;
         this.apiKeyProvider = apiKeyProvider;
+        this.deepLApiKeyProvider = deepLApiKeyProvider;
+        this.providerPreference = providerPreference;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
@@ -96,25 +103,42 @@ public sealed class DriverSummaryTranslator
         }
 
         var normalizedLang = ClientLanguageProvider.GetLanguageCode(targetLanguage);
-        var key = $"{driverVersion.Trim()}|{normalizedLang}";
+        var deepLKey = deepLApiKeyProvider?.Invoke()?.Trim();
+        var pref = providerPreference?.Invoke()?.Trim();
+        var preferDeepL = !string.IsNullOrWhiteSpace(deepLKey) &&
+            !string.Equals(pref, "Google", StringComparison.OrdinalIgnoreCase);
+        var key = preferDeepL
+            ? $"{driverVersion.Trim()}|{normalizedLang}|deepl"
+            : $"{driverVersion.Trim()}|{normalizedLang}";
 
         await EnsureCacheLoadedAsync(token).ConfigureAwait(false);
         if (memoryCache.TryGetValue(key, out var cached) && !string.IsNullOrWhiteSpace(cached))
             return cached;
 
         var now = clock();
-        if (blockedUntilUtc is { } blocked && blocked > now)
-            return cleanedEnglishText;
 
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeoutCts.CancelAfter(RequestTimeout);
 
-            var apiKey = apiKeyProvider?.Invoke()?.Trim();
-            var translated = !string.IsNullOrWhiteSpace(apiKey)
-                ? await TranslateWithCloudApiAsync(cleanedEnglishText, normalizedLang, apiKey, now, timeoutCts.Token).ConfigureAwait(false)
-                : await TranslateWithPublicEndpointAsync(cleanedEnglishText, normalizedLang, now, timeoutCts.Token).ConfigureAwait(false);
+            string? translated = null;
+
+            if (preferDeepL && !(deepLBlockedUntilUtc is { } dlBlocked && dlBlocked > now))
+            {
+                translated = await TranslateWithDeepLAsync(cleanedEnglishText, normalizedLang, deepLKey!, now, timeoutCts.Token)
+                    .ConfigureAwait(false);
+            }
+
+            if (string.IsNullOrWhiteSpace(translated) &&
+                !string.Equals(pref, "DeepL", StringComparison.OrdinalIgnoreCase) &&
+                !(blockedUntilUtc is { } blocked && blocked > now))
+            {
+                var googleKey = apiKeyProvider?.Invoke()?.Trim();
+                translated = !string.IsNullOrWhiteSpace(googleKey)
+                    ? await TranslateWithCloudApiAsync(cleanedEnglishText, normalizedLang, googleKey, now, timeoutCts.Token).ConfigureAwait(false)
+                    : await TranslateWithPublicEndpointAsync(cleanedEnglishText, normalizedLang, now, timeoutCts.Token).ConfigureAwait(false);
+            }
 
             if (string.IsNullOrWhiteSpace(translated))
                 return cleanedEnglishText;
@@ -216,6 +240,62 @@ public sealed class DriverSummaryTranslator
 
         var translated = translations[0].TryGetProperty("translatedText", out var textElem)
             ? WebUtility.HtmlDecode(textElem.GetString())?.Trim()
+            : null;
+        return string.IsNullOrWhiteSpace(translated) ? null : translated;
+    }
+
+    public static string MapDeepLTargetLanguage(string targetLanguage) =>
+        targetLanguage.ToLowerInvariant() switch
+        {
+            "pt" => "PT-BR",
+            "zh" => "ZH-HANS",
+            var code => code.ToUpperInvariant()
+        };
+
+    public static string DeepLEndpointForKey(string apiKey) =>
+        apiKey.EndsWith(":fx", StringComparison.OrdinalIgnoreCase)
+            ? "https://api-free.deepl.com/v2/translate"
+            : "https://api.deepl.com/v2/translate";
+
+    private async Task<string?> TranslateWithDeepLAsync(
+        string text,
+        string targetLanguage,
+        string apiKey,
+        DateTimeOffset now,
+        CancellationToken token)
+    {
+        var url = DeepLEndpointForKey(apiKey);
+        var body = JsonSerializer.Serialize(new
+        {
+            text = new[] { text },
+            source_lang = "EN",
+            target_lang = MapDeepLTargetLanguage(targetLanguage)
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        request.Headers.TryAddWithoutValidation("Authorization", $"DeepL-Auth-Key {apiKey}");
+
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode == 456)
+        {
+            deepLBlockedUntilUtc = now + RateLimitCooldown;
+            return null;
+        }
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var payload = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(payload);
+        if (!doc.RootElement.TryGetProperty("translations", out var translations) ||
+            translations.ValueKind != JsonValueKind.Array ||
+            translations.GetArrayLength() == 0)
+            return null;
+
+        var translated = translations[0].TryGetProperty("text", out var textElem)
+            ? textElem.GetString()?.Trim()
             : null;
         return string.IsNullOrWhiteSpace(translated) ? null : translated;
     }

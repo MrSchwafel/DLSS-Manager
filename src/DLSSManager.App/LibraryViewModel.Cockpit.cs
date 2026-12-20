@@ -188,15 +188,15 @@ public sealed partial class LibraryViewModel
 
     private void DetectUpdateDrift(IEnumerable<ScanGame> scanned)
     {
-        foreach (var game in scanned)
+        var list = scanned.ToArray();
+        foreach (var game in list)
         {
             if (!inventories.TryGetValue(game.Root.Path, out var previous)) continue;
             if (previous.Dlls.Any(before => before.HasOriginalBackup && before.Metadata is not null &&
                 !game.Dlls.Any(after => SamePath(after.Path, before.Path) && after.Metadata?.Sha256 == before.Metadata.Sha256)))
                 driftedGames.Add(game.Root.Path);
         }
-        Notify(nameof(HasUpdateDrift));
-        Notify(nameof(LibraryHealth));
+        RefreshPatchGuardForScannedGames(list);
     }
 
     private string HighestLocal(string kind) => CatalogEntries.FirstOrDefault(e => e.Kind == kind && e.Availability == "Lokal")?.Version.ToString() ?? "—";
@@ -247,7 +247,8 @@ public sealed partial class LibraryViewModel
         row.Executable.Length == 0 && row.Title.Equals("GameSave", StringComparison.OrdinalIgnoreCase) &&
         WindowsLauncherDiscovery.IsXboxSaveEntry(row.Path);
 
-    private static bool IsLauncherSource(string launcher) => launcher is "Steam" or "Epic" or "Ubisoft Connect" or "Ubisoft" or "GOG" or "Xbox" or "Xbox / Game Pass";
+    private static bool IsLauncherSource(string launcher) =>
+        launcher is "Steam" or "Epic" or "Ubisoft Connect" or "Ubisoft" or "GOG" or "Xbox" or "Xbox / Game Pass" or "EA App" or "Battle.net" or "Rockstar";
 
     private Task ChangeDataFolderAsync()
     {
@@ -288,33 +289,11 @@ public sealed partial class LibraryViewModel
 
     private async Task ClearShaderCacheAsync(CancellationToken token)
     {
-        var result = await Task.Run(() =>
-        {
-            long bytes = 0;
-            var skipped = 0;
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NVIDIA");
-            foreach (var name in new[] { "DXCache", "GLCache" })
-            {
-                var path = SafePaths.Root(Path.Combine(root, name));
-                if (!Directory.Exists(path)) continue;
-                var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-                foreach (var file in new DirectoryInfo(path).EnumerateFiles("*", options))
-                {
-                    token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        SafePaths.RejectLinks(file.FullName);
-                        var size = file.Length;
-                        file.Delete();
-                        bytes += size;
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; }
-                }
-            }
-            return (bytes, skipped);
-        }, token);
-        Toast = Status = Message("Cockpit.NVIDIAShaderCacheFreedN2MiB", result.bytes / 1048576d) +
-            (result.skipped > 0 ? Message("Cockpit.SkippedFiles", result.skipped) : ".");
+        var result = await Task.Run(() => ShaderCacheService.Clean(token: token), token);
+        var vendors = result.CleanedVendors.Length > 0 ? $" ({string.Join(", ", result.CleanedVendors)})" : "";
+        Toast = Status = Message("Cockpit.NVIDIAShaderCacheFreedN2MiB", result.FreedBytes / 1048576d) +
+            vendors +
+            (result.SkippedFiles > 0 ? Message("Cockpit.SkippedFiles", result.SkippedFiles) : ".");
     }
 
     private static string? ResolveProxy(Installation game, string executable, string preferred, IEnumerable<string> supported,
@@ -597,6 +576,14 @@ public sealed partial class LibraryViewModel
                     Notes = [.. Notes, $"{GetText("Cockpit.UnlockerStepRefresh")}: {refreshError.Message}"];
                 }
 
+                if (id is not null)
+                {
+                    RecordGameHistory(target.Root, "Mod",
+                        remove ? GetText("History.UnlockerRemoved")
+                            : newerOnly ? GetText("History.UnlockerUpdated", modReleaseTag ?? "SM86")
+                            : GetText("History.UnlockerInstalled"),
+                        remove ? null : $"{modReleaseTag ?? "SM86"} ({proxy})");
+                }
                 RefreshModCockpit(force: true);
                 timing.Log();
                 Notes = [.. Notes.TakeLast(199), timing.Summary()];

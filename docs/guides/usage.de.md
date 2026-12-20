@@ -6,7 +6,7 @@
 
 Wenn dem ZIP eine SHA-256-Datei beiliegt, führe in PowerShell den folgenden Befehl mit dem Pfad zu deinem Paket aus und vergleiche das Ergebnis mit dem Hash in der Datei.
 
-    Get-FileHash -Algorithm SHA256 .\DLSS-Manager-CSharp-win-x64-1.0.3.zip
+    Get-FileHash -Algorithm SHA256 .\DLSS-Manager-CSharp-win-x64-1.0.4.zip
 
 ## Systemvoraussetzungen
 

@@ -18,6 +18,9 @@ public static class LauncherLabels
         if (parts.Contains("Ubisoft") || parts.Contains("Ubisoft Game Launcher")) return "Ubisoft";
         if (parts.Contains("GOG Galaxy")) return "GOG";
         if (parts.Contains("XboxGames")) return "Xbox";
+        if (parts.Contains("EA Games") || parts.Contains("Origin Games")) return "EA App";
+        if (parts.Contains("Battle.net")) return "Battle.net";
+        if (parts.Contains("Rockstar Games")) return "Rockstar";
         return "Lokal";
     }
 }

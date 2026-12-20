@@ -356,24 +356,77 @@
                                         </TextBlock>
                                     </Grid>
                                 </DockPanel>
-                                <WrapPanel Margin="0,8,0,3" AutomationProperties.Name="{local:Loc Workspace.QuickFilters}">
+                                <WrapPanel Margin="0,8,0,4" AutomationProperties.Name="{local:Loc Workspace.QuickFilters}">
                                     <Button Style="{StaticResource AllLibraryFilterChip}" Tag="All" Click="SelectLibraryFilter"
-                                            Content="{local:Loc Common.All}" ToolTip="{local:Loc Common.AllCount, Path=FilterCounts.All}"/>
+                                            ToolTip="{local:Loc Common.AllCount, Path=FilterCounts.All}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{local:Loc Common.All}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.All}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource FavoriteLibraryFilterChip}" Tag="Favorites" Click="SelectLibraryFilter"
+                                            ToolTip="{local:Loc Library.Favorites}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE735;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="#FBBF24" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBlock Text="{local:Loc Library.Favorites}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.Favorites}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button Style="{StaticResource DlssLibraryFilterChip}" Tag="WithDlss" Click="SelectLibraryFilter"
-                                            Content="{local:Loc Library.WithDlss}" ToolTip="{local:Loc Common.WithDLSS, Path=FilterCounts.Dlss}"/>
+                                            ToolTip="{local:Loc Common.WithDLSS, Path=FilterCounts.Dlss}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{local:Loc Library.WithDlss}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.Dlss}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button Style="{StaticResource FrameGenLibraryFilterChip}" Tag="WithFrameGeneration" Click="SelectLibraryFilter"
-                                            Content="{local:Loc Library.WithFrameGeneration}" ToolTip="{local:Loc Common.WithFG, Path=FilterCounts.FrameGen}"/>
+                                            ToolTip="{local:Loc Common.WithFG, Path=FilterCounts.FrameGen}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{local:Loc Library.WithFrameGeneration}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.FrameGen}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button Style="{StaticResource BackupLibraryFilterChip}" Tag="ChangedDll" Click="SelectLibraryFilter"
-                                            Content="{local:Loc Library.ChangedDll}" ToolTip="{local:Loc Common.DLLChanged, Path=FilterCounts.Backup}"/>
+                                            ToolTip="{local:Loc Common.DLLChanged, Path=FilterCounts.Backup}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{local:Loc Library.ChangedDll}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.Backup}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button Style="{StaticResource UnlockerLibraryFilterChip}" Tag="Unlocker" Click="SelectLibraryFilter"
-                                            Content="{local:Loc Mods.Unlocker}" ToolTip="{local:Loc Common.FGMFGUnlocker, Path=FilterCounts.Unlocker}"/>
+                                            ToolTip="{local:Loc Common.FGMFGUnlocker, Path=FilterCounts.Unlocker}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{local:Loc Mods.Unlocker}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.Unlocker}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button Style="{StaticResource OptiScalerLibraryFilterChip}" Tag="OptiScaler" Click="SelectLibraryFilter"
-                                            Content="{local:Loc Mods.OptiScaler}" ToolTip="{local:Loc Common.OptiScaler, Path=FilterCounts.OptiScaler}"/>
+                                            ToolTip="{local:Loc Common.OptiScaler, Path=FilterCounts.OptiScaler}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{local:Loc Mods.OptiScaler}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FilterCounts.OptiScaler}" Opacity="0.72" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                 </WrapPanel>
-                                <ComboBox ItemsSource="{Binding LibraryFilterOptions}" SelectedValue="{Binding LibraryFilter}"
-                                          SelectedValuePath="Code" ItemTemplate="{StaticResource LocalizedOptionLabel}"
-                                          AutomationProperties.Name="{local:Loc Workspace.FilterByLauncherOrStatus}"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Command="{Binding ResetLibraryFilters}" Margin="5,0,0,0"
+                                            Visibility="{Binding HasActiveLibraryFilter, Converter={StaticResource ShowWhenTrue}}"
+                                            ToolTip="{local:Loc Workspace.ResetFilters}" AutomationProperties.Name="{local:Loc Workspace.ResetFilters}">
+                                        <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="12"/>
+                                    </Button>
+                                    <ComboBox ItemsSource="{Binding LibraryFilterOptions}" SelectedValue="{Binding LibraryFilter}"
+                                              SelectedValuePath="Code" ItemTemplate="{StaticResource LocalizedOptionLabel}"
+                                              AutomationProperties.Name="{local:Loc Workspace.FilterByLauncherOrStatus}"/>
+                                </DockPanel>
                                 <TextBlock Text="{Binding LibraryCount}" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/>
+                                <Border Background="#3D2B17" BorderBrush="#B47B2B" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,8,0,0"
+                                        Visibility="{Binding HasAnyPatchedGames, Converter={StaticResource ShowWhenTrue}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding AllPatchedGamesSummary}" Foreground="#FDE6B5" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <Button Content="{local:Loc PatchGuard.ReapplyAllButton}" Command="{Binding ReapplyAllPatchedGames}"
+                                                Style="{StaticResource InspectorAccentButton}" Height="26" MinHeight="26" Padding="8,0" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Top" Margin="8,12"
                                         Visibility="{Binding ShowEmptyLibraryFilter, Converter={StaticResource ShowWhenTrue}}">
@@ -391,6 +444,7 @@
                                 <MenuItem Header="{local:Loc Workspace.ChooseGameIcon}" Command="{Binding ChooseGameIcon}"/>
                                 <MenuItem Header="{local:Loc Workspace.UseAutomaticIcon}" Command="{Binding ResetGameIcon}"/>
                                 <MenuItem Header="{local:Loc Workspace.EditEntry}" Command="{Binding EditGame}"/>
+                                <MenuItem Header="{local:Loc Library.ToggleFavorite}" Command="{Binding ToggleFavorite}"/>
                                 <MenuItem Header="{local:Loc Workspace.ExcludeInclude}" Command="{Binding ToggleIgnored}"/>
                                 <MenuItem Header="{local:Loc Workspace.RemoveEntry}" Command="{Binding RemoveGame}"/>
                             </ContextMenu>
@@ -409,10 +463,13 @@
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <DockPanel>
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource FavoriteStarButton}" Margin="2,0,0,0"
+                                                            Command="{Binding DataContext.ToggleFavorite, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}" ToolTip="{local:Loc Library.ToggleFavorite}"/>
                                                     <Border DockPanel.Dock="Right" Style="{StaticResource LauncherLibraryBadge}" Margin="4,0,0,0">
                                                         <TextBlock Text="{local:Loc Path=LauncherLabelKey, KeyFromPath=True}" Style="{StaticResource LibraryBadgeText}"/>
                                                     </Border>
-                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" VerticalAlignment="Center"/>
                                                 </DockPanel>
                                                 <TextBlock Text="{Binding Path}" Style="{StaticResource Mono}" Foreground="{StaticResource Muted}"
                                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" Margin="0,3,0,0"
@@ -587,6 +644,8 @@
                                                             <MenuItem Header="{local:Loc Workspace.Edit}" Command="{Binding EditGame}"/>
                                                             <MenuItem Header="{local:Loc Workspace.ChangeIcon}" Command="{Binding ChooseGameIcon}"/>
                                                             <MenuItem Header="{local:Loc Workspace.CopyProfile}" Command="{Binding CopyProfile}"/>
+                                                            <MenuItem Header="{local:Loc Profile.ExportMenu}" Command="{Binding ExportGameProfile}"/>
+                                                            <MenuItem Header="{local:Loc Profile.ImportMenu}" Command="{Binding ImportGameProfile}"/>
                                                             <MenuItem Header="{local:Loc Workspace.OpenFullScan}" Click="OpenScanDetails" IsEnabled="{Binding HasInventory}"/>
                                                         </ContextMenu>
                                                     </Button.ContextMenu>
@@ -612,6 +671,29 @@
 
                                     <StackPanel x:Name="InspectorMainCards" Grid.Row="2" VerticalAlignment="Top" Margin="0,0,0,14"
                                                 Style="{StaticResource SelectedGameStack}">
+                                        <Border Background="#3D2B17" BorderBrush="#B47B2B" BorderThickness="1" CornerRadius="8" Margin="0,0,0,12" Padding="12,10"
+                                                Visibility="{Binding HasSelectedGamePatch, Converter={StaticResource ShowWhenTrue}}">
+                                            <DockPanel>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                    <Button Content="{local:Loc PatchGuard.ReapplyButton}" Command="{Binding ReapplyAfterPatch}"
+                                                            Style="{StaticResource InspectorAccentButton}" Height="28" MinHeight="28" Padding="10,0" Margin="0,0,6,0"/>
+                                                    <Button Content="{local:Loc PatchGuard.DismissButton}" Command="{Binding DismissPatchNotice}"
+                                                            Style="{StaticResource InspectorButton}" Height="28" MinHeight="28" Padding="8,0"/>
+                                                </StackPanel>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{local:Loc PatchGuard.Title}" FontWeight="SemiBold" Foreground="#FBD38D" FontSize="13"/>
+                                                    <TextBlock Text="{Binding SelectedGamePatchSummary}" Foreground="#FDE6B5" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                        <Border Background="#1B2838" BorderBrush="#2E4C6D" BorderThickness="1" CornerRadius="8" Margin="0,0,0,12" Padding="12,9"
+                                                Visibility="{Binding HasHardwareAdvice, Converter={StaticResource ShowWhenTrue}}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding HardwareAdviceText}" Foreground="#CFE3FA" FontSize="12" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding HardwareDriverWarning}" Foreground="#F8CE92" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                           Visibility="{Binding HasHardwareDriverWarning, Converter={StaticResource ShowWhenTrue}}"/>
+                                            </StackPanel>
+                                        </Border>
                                         <Grid SizeChanged="ResizeInspectorMods">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition/>
@@ -912,17 +994,73 @@
                                                     <CheckBox IsChecked="{Binding GameOverlay, Mode=OneWay}" Command="{Binding ToggleGameOverlay}" Margin="0,8,0,0">
                                                         <TextBlock Text="{local:Loc Workspace.DLSSIndicatorForDirectLaunch}" TextWrapping="Wrap"/>
                                                     </CheckBox>
+                                                    <TextBlock Text="{local:Loc Drs.SrPresetLabel}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,8,0,2"/>
                                                     <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding GamePreset}" ItemTemplate="{StaticResource LocalizedOptionLabel}"
-                                                              Tag="{local:Loc Workspace.SelectPreset}" MinHeight="28" AutomationProperties.Name="{local:Loc Workspace.DLSSSRPreset}" Margin="0,8,0,0"/>
-                                                    <WrapPanel Margin="0,6,0,-6">
+                                                              Tag="{local:Loc Workspace.SelectPreset}" MinHeight="28" AutomationProperties.Name="{local:Loc Workspace.DLSSSRPreset}"/>
+                                                    <TextBlock Text="{local:Loc Drs.SrQualityLabel}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,8,0,2"/>
+                                                    <ComboBox ItemsSource="{Binding DrsSrQualityOptions}" SelectedItem="{Binding SelectedDrsSrQuality}" ItemTemplate="{StaticResource LocalizedOptionLabel}"
+                                                              MinHeight="28" AutomationProperties.Name="{local:Loc Drs.SrQualityLabel}"/>
+                                                    <TextBlock Text="{local:Loc Drs.RrPresetLabel}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,8,0,2"/>
+                                                    <ComboBox ItemsSource="{Binding DrsRrPresetOptions}" SelectedItem="{Binding SelectedDrsRrPreset}" ItemTemplate="{StaticResource LocalizedOptionLabel}"
+                                                              MinHeight="28" AutomationProperties.Name="{local:Loc Drs.RrPresetLabel}"/>
+                                                    <TextBlock Text="{local:Loc Drs.MfgCountLabel}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,8,0,2"/>
+                                                    <ComboBox ItemsSource="{Binding DrsMfgCountOptions}" SelectedItem="{Binding SelectedDrsMfgCount}" ItemTemplate="{StaticResource LocalizedOptionLabel}"
+                                                              MinHeight="28" AutomationProperties.Name="{local:Loc Drs.MfgCountLabel}"/>
+                                                    <WrapPanel Margin="0,8,0,-6">
                                                         <Button Content="{local:Loc Workspace.ReadProfile}" Height="28" MinHeight="28" Padding="10,0" Margin="0,0,6,6"
                                                                 Style="{StaticResource InspectorButton}" Command="{Binding ReadPreset}"/>
                                                         <Button Content="{local:Loc Workspace.ApplyPreset}" Height="28" MinHeight="28" Padding="10,0" Margin="0,0,6,6"
                                                                 Style="{StaticResource InspectorAccentButton}" Command="{Binding SavePreset}"/>
+                                                        <Button Content="{local:Loc Drs.ApplyRecommendedButton}" Height="28" MinHeight="28" Padding="10,0" Margin="0,0,6,6"
+                                                                Style="{StaticResource InspectorButton}" Command="{Binding ApplyRecommendedDrs}"/>
+                                                        <Button Content="{local:Loc Drs.ResetButton}" Height="28" MinHeight="28" Padding="10,0" Margin="0,0,6,6"
+                                                                Style="{StaticResource InspectorButton}" Command="{Binding ResetAllDrsOverrides}"/>
                                                     </WrapPanel>
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
+                                        <Border Style="{StaticResource DetailSurface}" Padding="12,10" Margin="0,0,0,14">
+                                            <Expander FontSize="13" Foreground="{StaticResource Ink}" AutomationProperties.Name="{local:Loc History.Title}">
+                                                <Expander.Header>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{local:Loc History.Title}" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding SelectedGameHistoryCount, StringFormat=' ({0})'}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Expander.Header>
+                                                <StackPanel Margin="0,8,0,0">
+                                                    <TextBlock Text="{local:Loc History.Empty}" Foreground="{StaticResource Muted}" FontSize="12"
+                                                               Visibility="{Binding HasNoSelectedGameHistory, Converter={StaticResource ShowWhenTrue}}"/>
+                                                    <ItemsControl ItemsSource="{Binding SelectedGameHistory}"
+                                                                  Visibility="{Binding HasSelectedGameHistory, Converter={StaticResource ShowWhenTrue}}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border BorderBrush="{StaticResource Outline}" BorderThickness="0,0,0,1" Padding="0,6">
+                                                                    <StackPanel>
+                                                                        <Grid Margin="0,0,0,3">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="Auto"/>
+                                                                                <ColumnDefinition Width="*"/>
+                                                                                <ColumnDefinition Width="Auto"/>
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <Border Grid.Column="0" Background="#253447" CornerRadius="4" Padding="5,1">
+                                                                                <TextBlock Text="{Binding Category}" Foreground="#93C5FD" FontSize="10.5" FontWeight="SemiBold"/>
+                                                                            </Border>
+                                                                            <TextBlock Grid.Column="2" Text="{Binding TimestampText}" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                                        </Grid>
+                                                                        <TextBlock Text="{Binding Action}" Foreground="{StaticResource Ink}" FontSize="12" TextWrapping="Wrap"/>
+                                                                        <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                                                   Visibility="{Binding HasDetail, Converter={StaticResource ShowWhenTrue}}"/>
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <Button Content="{local:Loc History.ClearButton}" Command="{Binding ClearGameHistory}"
+                                                            Style="{StaticResource InspectorButton}" Height="28" MinHeight="28" Padding="10,0" HorizontalAlignment="Left" Margin="0,8,0,2"
+                                                            Visibility="{Binding HasSelectedGameHistory, Converter={StaticResource ShowWhenTrue}}"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </Border>
                                         <Border Style="{StaticResource DetailSurface}" Padding="12,10">
                                             <Expander FontSize="13" Foreground="{StaticResource Ink}" AutomationProperties.Name="{local:Loc Workspace.NotesAndDiagnostics}">
                                                 <Expander.Header>
@@ -1152,6 +1290,29 @@
                                                     <Button Content="{local:Loc SimpleMode.CopyDetails}" Command="{Binding CopySimpleErrorDetails}" Style="{StaticResource InspectorButton}"
                                                             Height="32" MinHeight="32" Padding="12,0" Margin="0,0,8,6"/>
                                                 </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="#3D2B17" BorderBrush="#B47B2B" BorderThickness="1" CornerRadius="12" Padding="16,14" Margin="0,0,0,16"
+                                                Visibility="{Binding HasSelectedGamePatch, Converter={StaticResource ShowWhenTrue}}">
+                                            <StackPanel>
+                                                <TextBlock Text="{local:Loc PatchGuard.Title}" FontSize="14.5" FontWeight="SemiBold" Foreground="#FBD38D"/>
+                                                <TextBlock Text="{Binding SelectedGamePatchSummary}" Foreground="#FDE6B5" FontSize="12.5" TextWrapping="Wrap" Margin="0,4,0,12"/>
+                                                <WrapPanel Margin="0,0,0,-6">
+                                                    <Button Content="{local:Loc PatchGuard.ReapplyButton}" Command="{Binding ReapplyAfterPatch}"
+                                                            Style="{StaticResource InspectorAccentButton}" Height="32" MinHeight="32" Padding="12,0" Margin="0,0,8,6"/>
+                                                    <Button Content="{local:Loc PatchGuard.DismissButton}" Command="{Binding DismissPatchNotice}"
+                                                            Style="{StaticResource InspectorButton}" Height="32" MinHeight="32" Padding="12,0" Margin="0,0,8,6"/>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="#1B2838" BorderBrush="#2E4C6D" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="0,0,0,16"
+                                                Visibility="{Binding HasHardwareAdvice, Converter={StaticResource ShowWhenTrue}}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding HardwareAdviceText}" Foreground="#CFE3FA" FontSize="12.5" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding HardwareDriverWarning}" Foreground="#F8CE92" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                           Visibility="{Binding HasHardwareDriverWarning, Converter={StaticResource ShowWhenTrue}}"/>
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>
@@ -1384,6 +1545,17 @@
                                           Visibility="{Binding CanTranslateDriverSummaries, Converter={StaticResource ShowWhenTrue}}"
                                           Margin="0,0,0,6"/>
                                 <StackPanel Visibility="{Binding CanTranslateDriverSummaries, Converter={StaticResource ShowWhenTrue}}" Margin="24,0,0,10">
+                                    <TextBlock Text="{local:Loc Drivers.TranslationProviderLabel}" Style="{StaticResource DetailLabel}" Margin="0,2,0,4"/>
+                                    <ComboBox ItemsSource="{Binding TranslationProviderOptions}" SelectedValue="{Binding TranslationProvider}"
+                                              SelectedValuePath="Code" ItemTemplate="{StaticResource LocalizedOptionLabel}" Width="240" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                                    <TextBlock Text="{local:Loc Drivers.DeepLApiKeyLabel}" Style="{StaticResource DetailLabel}" Margin="0,2,0,4"/>
+                                    <WrapPanel>
+                                        <TextBox Text="{Binding DeepLApiKeyText, UpdateSourceTrigger=PropertyChanged}" Width="240"
+                                                 AutomationProperties.Name="{local:Loc Drivers.DeepLApiKeyLabel}" Margin="0,0,6,4"/>
+                                        <Button Content="{local:Loc Workspace.SaveAPIKey}" Command="{Binding SaveDeepLApiKey}" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="{local:Loc Drivers.DeepLApiKeyHint}"
+                                               Foreground="{StaticResource Muted}" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,8"/>
                                     <TextBlock Text="{local:Loc Workspace.GoogleCloudTranslationAPIKeyOptional}" Style="{StaticResource DetailLabel}" Margin="0,2,0,4"/>
                                     <WrapPanel>
                                         <TextBox Text="{Binding GoogleTranslateApiKeyText, UpdateSourceTrigger=PropertyChanged}" Width="240"

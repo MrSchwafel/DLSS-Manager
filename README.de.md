@@ -7,7 +7,7 @@
 <p align="center"><strong>Verwalte Upscaling, Frame Generation und NVIDIA-Treiber in einer Windows-App.</strong></p>
 
 <p align="center">
-  Windows x64 · C# / WPF · Deutsche und englische Oberfläche<br>
+  Windows x64 · C# / WPF · 10 UI-Sprachen (DE, EN, FR, ES, PL, IT, PT, ZH, JA, KO)<br>
   <a href="README.md">English</a> · <strong>Deutsch</strong>
 </p>
 
@@ -28,12 +28,13 @@
 
 | Funktion | Beschreibung |
 | --- | --- |
-| **Einfach- & Experten-Modus** | Wechsle direkt in der Titelleiste zwischen dem **Einfach-Modus** (Ein-Klick-**Auto-Optimieren**, automatische Mod-Schalter, Fehlerkarten nur bei Handlungsbedarf) und dem **Experten-Modus** (vollständige DLL-Tabellen, INI-Editor, Presets und Diagnose). |
-| **Spiele finden** | Durchsuche Steam, Epic Games, Ubisoft Connect, GOG und Xbox / Game Pass. Löst abgekürzte oder kryptische Spielordner automatisch offline auf (Launcher-Metadaten, Uninstall-Registry, NVIDIA-DRS-Profile, EXE-PE-Metadaten) und erkennt UE4/5-Shipping-EXEs zuverlässig. |
-| **Upscaling-DLLs verwalten** | Prüfe und tausche DLLs für DLSS Super Resolution, Frame Generation, Ray Reconstruction, XeSS und FSR. Lade oder importiere Versionen, prüfe Batch-Änderungen vor dem Anwenden und verwalte lokalen Katalog-Cache sowie Speicherlimit automatisch. |
-| **Mods pro Spiel einrichten** | Installiere den FrameGen & MFG Unlocker (SM86) oder OptiScaler, wähle automatisch sichere Proxys oder passe sie manuell an und konfiguriere globale Vorlagen sowie einzelne INI-Profile. |
-| **Originaldateien zurückholen** | Stelle Original-DLLs einzeln oder pro Spiel wieder her und rolle unterbrochene Dateivorgänge direkt auf der Spielkarte oder unter **Wiederherstellung** zurück. |
-| **NVIDIA-Treiber & App-Updates** | Prüfe WHQL- und Hotfix-Releases, vergleiche Release Notes, wähle ältere Versionen für einen Downgrade und installiere neue DLSS-Manager-Versionen direkt über den integrierten 1-Klick-In-App-Updater. |
+| **Einfach- & Experten-Modus** | Wechsle direkt in der Titelleiste zwischen dem **Einfach-Modus** (Ein-Klick-**Auto-Optimieren** inkl. DLSS-4-Transformer-Preset, automatische Mod-Schalter, Fehlerkarten nur bei Bedarf) und dem **Experten-Modus** (DLL-Tabellen, INI-Editor, DLSS-4-DRS-Overrides, Chronik, teilbare Profile & Diagnose). |
+| **Spiele finden & organisieren** | Erkennt automatisch **Steam, Epic Games, Ubisoft Connect, GOG, Xbox / Game Pass, EA App, Battle.net und Rockstar Games Launcher**. Löst abgekürzte Ordner offline auf, erkennt UE4/5-Shipping-EXEs und bietet **★ Favoriten** sowie **persistente Bibliotheksfilter** mit Inline-Zählern. |
+| **Upscaling-DLLs & Patch-Wächter** | Prüfe und tausche DLSS SR, FG, RR, XeSS und FSR inkl. Batch-Plan und automatischer Katalog-Speicherverwaltung. Der **Patch-Wächter** erkennt überschriebene DLLs nach Spiel-Updates und bietet **1-Klick-„Nach Patch neu anwenden“** (einzeln oder **Alle neu anwenden**) inkl. aktualisiertem `.bak`-Original. |
+| **DLSS 4 DRS-Overrides & Hardware-Berater** | Steuere NVIDIA-DRS-**DLSS SR Preset (Transformer J/K/Neueste)**, **SR-Skalierung/DLAA**, **Ray-Reconstruction-Preset** und **Multi-Frame-Generation (2x/3x/4x)** pro Spiel – mit **Empfohlen anwenden**, **Alle zurücksetzen** und GPU-/Treiber-bewussten Empfehlungen. |
+| **Mods, Chronik & Spiel-Profile** | Installiere FrameGen & MFG Unlocker (SM86) oder OptiScaler mit sicherer Proxy-Priorisierung und INI-Vererbung. Verfolge alle Änderungen in der **Änderungs-Chronik (Timeline)** pro Spiel und exportiere/importiere pfadfreie **`.dlssprofile.json`-Profile**. |
+| **Dateien retten & Caches leeren** | Sieh die gesamte Backup-Größe im Blick, stelle Originale einzeln oder pro Spiel wieder her, bereinige `.bak`-Dateien geschützt, rolle Transaktionen zurück und leere **NVIDIA-, DirectX-, AMD- & Intel-Shader-Caches** mit einem Klick. |
+| **NVIDIA-Treiber & App-Updates** | Prüfe WHQL- und Hotfix-Releases, übersetze Release Notes per **DeepL (Free/Pro)** oder **Google Translate**, nutze Treiber-Downgrades und installiere neue DLSS-Manager-Versionen über den geprüften **1-Klick-In-App-Updater**. |
 
 ## Ein Blick in die App
 
@@ -48,7 +49,7 @@
 2. Entpacke das komplette ZIP in einen beschreibbaren Ordner und starte **DLSSManager.App.exe**. Die .NET Desktop Runtime ist im ZIP enthalten.
 3. Standardmäßig nutzt die App `Dokumente\DLSS Manager`. Wähle unter **Einstellungen** einen anderen Ordner oder starte mit `DLSSManager.App.exe --portable`, um den Ordner `data` neben der EXE zu verwenden.
 
-Auf einem deutschsprachigen Windows startet die App auf Deutsch, auf anderen Systemen auf Englisch. Unter **Einstellungen → Allgemein → Sprache** kannst du die Sprache wechseln.
+Die App erkennt automatisch deine Windows-Anzeigesprache (Deutsch, Englisch, Französisch, Spanisch, Polnisch, Italienisch, Portugiesisch, Chinesisch vereinfacht, Japanisch oder Koreanisch). Unter **Einstellungen → Allgemein → Sprache** kannst du jederzeit wechseln.
 
 > [!WARNING]
 > **DLL-Tausch und Proxy-Mods nur für Einzelspieler-Spiele verwenden.** Sie können Anti-Cheat-Systeme auslösen. Die Erkennung kann Spiele übersehen.
@@ -78,7 +79,7 @@ Verwende beim Packen eine Version, für die in `artifacts` noch kein ZIP liegt.
 
 ```powershell
 .\publish.ps1
-.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.3.zip
+.\verify-release.ps1 -Package .\artifacts\DLSS-Manager-CSharp-win-x64-1.0.4.zip
 ```
 
 Der [Repository-Aufbau](docs/guides/usage.de.md#repository-aufbau) zeigt, wo Oberfläche, Kernlogik und Dokumentation liegen.

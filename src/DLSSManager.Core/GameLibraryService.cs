@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace DLSSManager.Core;
 
 public sealed record GameLibraryEntry(Guid Id, string Title, string Path, string Executable, string Proxy,
-    string? Icon = null, bool Ignored = false, string Launcher = "Lokal", string Arguments = "", bool Overlay = false);
+    string? Icon = null, bool Ignored = false, string Launcher = "Lokal", string Arguments = "", bool Overlay = false,
+    bool Favorite = false);
 
 public sealed record DllBatchTarget(string Kind, Version Version, string CatalogHash);
 public sealed record PendingDriverDowngrade(
@@ -29,7 +30,10 @@ public sealed record ManagerSettings(string[] ScanFolders, string DefaultProxy =
     string? GoogleSearchCx = null,
     string DriverTooltipStyle = nameof(global::DLSSManager.Core.DriverTooltipStyle.Compact),
     int MaxLocalCatalogSizeMb = CatalogCacheService.DefaultMaxSizeMb,
-    string UiMode = "Expert");
+    string UiMode = "Expert",
+    string SavedLibraryFilter = "All",
+    string? DeepLApiKey = null,
+    string TranslationProvider = "Auto");
 
 public sealed class GameLibraryService(string storage)
 {

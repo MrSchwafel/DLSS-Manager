@@ -182,6 +182,13 @@
                             <TextBlock Text="{local:Loc Recovery.RestoreAllBackups}"/>
                         </StackPanel>
                     </Button>
+                    <Button Style="{StaticResource RecoveryAction}" MinHeight="34" Margin="8,0,0,0" Command="{Binding CleanAllBackups}"
+                            ToolTip="{local:Loc Recovery.CleanAllBackupsToolTip}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74D;" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <TextBlock Text="{local:Loc Recovery.CleanAllBackupsButton}"/>
+                        </StackPanel>
+                    </Button>
                     <Button Content="{local:Loc Updates.UpdateAll}" Command="{Binding BatchUpdate}" Margin="12,0,8,0"/>
                     <Button Content="{local:Loc Workspace.Game}" Command="{Binding AddGame}" Style="{StaticResource Secondary}" Margin="0"/>
                 </StackPanel>

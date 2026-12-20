@@ -18,14 +18,20 @@ public sealed record ModHistoryRow(Guid Id, ModVersion Version)
 public sealed record LibraryRow(string Title, string Path, string Proxy, string Executable, RtxGame? Rtx = null,
     Guid Id = default, string? Icon = null, bool Ignored = false, string Launcher = "Lokal", string Arguments = "",
     ScanGame? Inventory = null, bool UpdateAvailable = false, bool Overlay = false,
-    bool ManagedOpti = false)
+    bool ManagedOpti = false, bool Favorite = false)
 {
     public static string IconFilter => GetText("Library.GameIconsIcoPngJpgJpegExe");
 
     public System.Windows.Media.ImageSource? IconImage => GameIcons.Resolve(Icon, Executable, Inventory);
 
     public string DisplayLauncher => LauncherLabels.FromPath(Path) is var label && label != "Lokal" ? label :
-        Launcher switch { "Ubisoft Connect" => "Ubisoft", "Xbox / Game Pass" => "Xbox", "Steam" or "Epic" or "Ubisoft" or "GOG" or "Xbox" => Launcher, _ => "Lokal" };
+        Launcher switch
+        {
+            "Ubisoft Connect" => "Ubisoft",
+            "Xbox / Game Pass" => "Xbox",
+            "Steam" or "Epic" or "Ubisoft" or "GOG" or "Xbox" or "EA App" or "Battle.net" or "Rockstar" => Launcher,
+            _ => "Lokal"
+        };
     public string LauncherLabelKey => LauncherLabels.LabelKey(DisplayLauncher);
     public string SrBadge => VersionBadge("DLSS", "SR");
     public string FgBadge => VersionBadge("FG", "FG");
@@ -86,7 +92,7 @@ public sealed record FeatureFilter(string LabelKey, RtxFeature Feature)
 {
     public string Label => GetText(LabelKey);
 }
-public sealed record LibraryFilterCounts(int All, int Dlss, int FrameGen, int Backup, int Unlocker, int OptiScaler);
+public sealed record LibraryFilterCounts(int All, int Favorites, int Dlss, int FrameGen, int Backup, int Unlocker, int OptiScaler);
 
 public sealed partial class LibraryViewModel : INotifyPropertyChanged
 {
@@ -143,6 +149,12 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
             var game = SelectedLibraryGame!;
             return SaveGamesAsync(allGames.Select(g => g.Id == game.Id ? g with { Ignored = !g.Ignored } : g).ToArray(), t);
         }), HasGame);
+        ToggleFavorite = new Command(param => RunAsync(t =>
+        {
+            var game = param as LibraryRow ?? SelectedLibraryGame;
+            if (game is null) return Task.CompletedTask;
+            return SaveGamesAsync(allGames.Select(g => g.Id == game.Id ? g with { Favorite = !g.Favorite } : g).ToArray(), t);
+        }), param => active is null && (param is LibraryRow || SelectedLibraryGame is not null));
         LaunchGame = new Command(() => RunAsync(LaunchGameAsync), HasGame);
         ChooseGameIcon = new Command(() => RunAsync(t => ChangeGameIconAsync(false, t)), HasGame);
         ResetGameIcon = new Command(() => RunAsync(t => ChangeGameIconAsync(true, t)),
@@ -190,6 +202,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
     public ICommand ClearGames { get; }
     public ICommand ReloadGames { get; }
     public ICommand ToggleIgnored { get; }
+    public ICommand ToggleFavorite { get; }
     public ICommand LaunchGame { get; }
     public ICommand ChooseGameIcon { get; }
     public ICommand ResetGameIcon { get; }
@@ -200,7 +213,8 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
     {
         var entries = await Task.Run(library.Read, token) ?? [];
         allGames = entries.Select(g => new LibraryRow(g.Title, g.Path, g.Proxy, g.Executable,
-            Id: g.Id, Icon: g.Icon, Ignored: g.Ignored, Launcher: g.Launcher, Arguments: g.Arguments, Overlay: g.Overlay)).ToArray();
+            Id: g.Id, Icon: g.Icon, Ignored: g.Ignored, Launcher: g.Launcher, Arguments: g.Arguments, Overlay: g.Overlay,
+            Favorite: g.Favorite)).ToArray();
         MatchLibraryFeatures();
         Status = Message("Library.LoadedGames", allGames.Length);
     }
@@ -208,7 +222,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
     private async Task SaveGamesAsync(LibraryRow[] rows, CancellationToken token)
     {
         var entries = rows.Select(g => new GameLibraryEntry(g.Id, g.Title, g.Path, g.Executable, g.Proxy, g.Icon,
-            g.Ignored, g.Launcher, g.Arguments, g.Overlay)).ToArray();
+            g.Ignored, g.Launcher, g.Arguments, g.Overlay, g.Favorite)).ToArray();
         await Task.Run(() => library.Save(entries), token);
         allGames = rows;
         MatchLibraryFeatures();
@@ -568,11 +582,13 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                 g.Inventory?.Dlls.Any(d => d.Version?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) == true)
             .Where(g => feature == RtxFeature.None || g.Rtx?.Features.HasFlag(feature) == true)
             .ToArray();
-        FilterCounts = new(candidates.Length, candidates.Count(g => g.HasDlss), candidates.Count(g => g.HasFg),
-            candidates.Count(g => g.HasBackup), candidates.Count(g => g.HasUnlocker), candidates.Count(g => g.HasOptiScaler));
+        FilterCounts = new(candidates.Length, candidates.Count(g => g.Favorite), candidates.Count(g => g.HasDlss),
+            candidates.Count(g => g.HasFg), candidates.Count(g => g.HasBackup), candidates.Count(g => g.HasUnlocker),
+            candidates.Count(g => g.HasOptiScaler));
         Games = candidates.Select(g => g with { UpdateAvailable = UpdateCandidates(g.Inventory).Any() })
             .Where(g => LibraryFilter switch
             {
+                "Favorites" => g.Favorite,
                 "UpdateAvailable" => !g.Ignored && g.UpdateAvailable,
                 "Modified" => g.Modified,
                 "WithDlss" => g.HasDlss,
@@ -582,7 +598,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
                 "OptiScaler" => g.HasOptiScaler,
                 "DlssSrOnly" => g.SrOnly,
                 "Excluded" => g.Ignored,
-                "Steam" or "Epic" or "Ubisoft" or "GOG" or "Xbox" or "Lokal" => g.DisplayLauncher == LibraryFilter,
+                "Steam" or "Epic" or "Ubisoft" or "GOG" or "Xbox" or "EA App" or "Battle.net" or "Rockstar" or "Lokal" => g.DisplayLauncher == LibraryFilter,
                 _ => true
             }).ToArray();
         if (selection is not null)
@@ -590,6 +606,7 @@ public sealed partial class LibraryViewModel : INotifyPropertyChanged
         SelectedLibraryGame ??= Games.FirstOrDefault();
         PropertyChanged?.Invoke(this, new(nameof(LibraryCount)));
         Notify(nameof(ShowEmptyLibraryFilter));
+        Notify(nameof(HasActiveLibraryFilter));
         NotifyStorageSummary();
         Notify(nameof(LibraryBadge));
         Notify(nameof(LibraryHealth));

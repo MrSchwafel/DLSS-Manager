@@ -17,20 +17,43 @@ public sealed partial class LibraryViewModel
 
     public DisplayOption[] LanguageChoices { get; } =
     [
-        new(Auto, SystemLanguage == German ? "Settings.SystemDefaultGerman" : "Settings.SystemDefaultEnglish"),
+        new(Auto, SystemLanguage switch
+        {
+            German => "Settings.SystemDefaultGerman",
+            French => "Settings.SystemDefaultFrench",
+            Spanish => "Settings.SystemDefaultSpanish",
+            Polish => "Settings.SystemDefaultPolish",
+            Italian => "Settings.SystemDefaultItalian",
+            Portuguese => "Settings.SystemDefaultPortuguese",
+            ChineseSimplified => "Settings.SystemDefaultChinese",
+            Japanese => "Settings.SystemDefaultJapanese",
+            Korean => "Settings.SystemDefaultKorean",
+            _ => "Settings.SystemDefaultEnglish"
+        }),
         new(German, "Settings.LanguageGerman"),
-        new(English, "Settings.LanguageEnglish")
+        new(English, "Settings.LanguageEnglish"),
+        new(French, "Settings.LanguageFrench"),
+        new(Spanish, "Settings.LanguageSpanish"),
+        new(Polish, "Settings.LanguagePolish"),
+        new(Italian, "Settings.LanguageItalian"),
+        new(Portuguese, "Settings.LanguagePortuguese"),
+        new(ChineseSimplified, "Settings.LanguageChinese"),
+        new(Japanese, "Settings.LanguageJapanese"),
+        new(Korean, "Settings.LanguageKorean")
     ];
 
     public DisplayOption[] LibraryFilterOptions { get; } =
     [
-        new("All", "Library.AllGames"), new("WithDlss", "Library.WithDlss"),
+        new("All", "Library.AllGames"), new("Favorites", "Library.Favorites"),
+        new("WithDlss", "Library.WithDlss"),
         new("WithFrameGeneration", "Library.WithFrameGeneration"), new("ChangedDll", "Library.ChangedDll"),
         new("Unlocker", "Mods.Unlocker"), new("OptiScaler", "Mods.OptiScaler"),
         new("UpdateAvailable", "Library.UpdateAvailable"), new("Modified", "Library.Modified"),
         new("DlssSrOnly", "Library.DlssSrOnly"), new("Excluded", "Library.Excluded"),
         new("Steam", "Steam"), new("Epic", "Epic"), new("Ubisoft", "Ubisoft"),
-        new("GOG", "GOG"), new("Xbox", "Xbox"), new("Lokal", "Common.Local")
+        new("GOG", "GOG"), new("Xbox", "Xbox"),
+        new("EA App", "EA App"), new("Battle.net", "Battle.net"), new("Rockstar", "Rockstar"),
+        new("Lokal", "Common.Local")
     ];
 
     public DisplayOption[] ProxyOptions { get; } =

@@ -40,9 +40,14 @@ public sealed partial class LibraryViewModel
 
     public BackupRow[] Backups { get; private set; } = [];
     public BackupGame[] BackupGames { get; private set; } = [];
+    public long TotalBackupBytes => Backups.Sum(b => Math.Max(0L, b.Dll.BackupSize));
+    public string TotalBackupSizeLabel => TotalBackupBytes >= 1048576
+        ? $"{TotalBackupBytes / 1048576d:N1} MB"
+        : $"{TotalBackupBytes / 1024d:N0} KB";
     public string RecoverySummary =>
         (Backups.Length == 1 ? GetText("Recovery.OneBackup") : GetText("Recovery.Backups", Backups.Length)) + " · " +
-        (BackupGameCount == 1 ? GetText("BatchUpdate.Game") : GetText("BatchUpdate.Games", BackupGameCount));
+        (BackupGameCount == 1 ? GetText("BatchUpdate.Game") : GetText("BatchUpdate.Games", BackupGameCount)) +
+        (Backups.Length > 0 ? $" · {TotalBackupSizeLabel}" : "");
     public bool HasVisibleBackups => BackupGames.Length > 0;
     public string BackupEmptyMessage => Backups.Length == 0 ? GetText("Recovery.NoOriginalBackupsAvailable") : GetText("Recovery.NoBackupsMatchTheSearch");
     private int BackupGameCount { get; set; }
@@ -73,6 +78,7 @@ public sealed partial class LibraryViewModel
     public ICommand RestoreGame { get; private set; } = null!;
     public ICommand RestoreAllGames { get; private set; } = null!;
     public ICommand DeleteBackup { get; private set; } = null!;
+    public ICommand CleanAllBackups { get; private set; } = null!;
 
     private void InitializeRecoveryCommands()
     {
@@ -82,6 +88,7 @@ public sealed partial class LibraryViewModel
             card => !IsBusy && card is BackupGame);
         RestoreAllGames = new Command(() => ExecuteRestore(Backups), () => !IsBusy && Backups.Length > 0);
         DeleteBackup = new Command(row => DeleteBackupAsync((BackupRow)row!), row => !IsBusy && row is BackupRow);
+        CleanAllBackups = new Command(() => CleanAllBackupsAsync(), () => !IsBusy && Backups.Length > 0);
     }
 
     private void RefreshBackups()
@@ -92,6 +99,8 @@ public sealed partial class LibraryViewModel
             .ThenBy(row => row.File, StringComparer.OrdinalIgnoreCase).ToArray();
         BackupGameCount = Backups.Select(row => row.Game.Root.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         FilterBackupGames();
+        Notify(nameof(TotalBackupBytes));
+        Notify(nameof(TotalBackupSizeLabel));
         Notify(nameof(RecoverySummary));
         Notify(nameof(BackupBadge));
         NotifyStorageSummary();
@@ -125,5 +134,64 @@ public sealed partial class LibraryViewModel
             Path.GetRelativePath(installation.Root, row.Target), row.Dll.BackupSize, row.Dll.BackupDate, token), token);
         await RefreshGameInventoryAsync(row.Game, installation.Executables[0]);
         Toast = Status = Message("Recovery.Deleted", row.File);
+    });
+
+    private Task CleanAllBackupsAsync() => RunAsync(async token =>
+    {
+        var snapshot = Backups.ToArray();
+        if (snapshot.Length == 0) return;
+        if (!Confirm(
+            GetText("Recovery.CleanAllBackupsTitle"),
+            GetText("Recovery.CleanAllBackupsConfirm", snapshot.Length, TotalBackupSizeLabel)))
+            return;
+
+        var deleted = 0;
+        var skipped = 0;
+        long freedBytes = 0;
+        var processed = 0;
+
+        foreach (var group in snapshot.GroupBy(b => b.Game.Root.Path, StringComparer.OrdinalIgnoreCase))
+        {
+            token.ThrowIfCancellationRequested();
+            var game = group.First().Game;
+            var groupDeleted = 0;
+            try
+            {
+                var installation = InstallationFor(game);
+                foreach (var row in group)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await Task.Run(() => CreateTransactions().DeleteOriginalBackup(installation,
+                            Path.GetRelativePath(installation.Root, row.Target),
+                            row.Dll.BackupSize, row.Dll.BackupDate, token), token);
+                        deleted++;
+                        groupDeleted++;
+                        freedBytes += Math.Max(0L, row.Dll.BackupSize);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        Notes = [.. Notes, $"{game.Root.Title} ({row.File}): {e.Message}"];
+                        skipped++;
+                    }
+                    processed++;
+                    Percent = 100d * processed / snapshot.Length;
+                }
+                if (groupDeleted > 0)
+                    await RefreshGameInventoryAsync(game, installation.Executables[0]);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Notes = [.. Notes, $"{game.Root.Title}: {e.Message}"];
+                skipped += group.Count() - groupDeleted;
+            }
+        }
+
+        Percent = 100;
+        await RefreshRecoveryAsync(CancellationToken.None, reportStatus: false);
+        Toast = Status = skipped > 0
+            ? Message("Recovery.CleanedAllPartial", deleted, freedBytes / 1048576d, skipped)
+            : Message("Recovery.CleanedAllSuccess", deleted, freedBytes / 1048576d);
     });
 }

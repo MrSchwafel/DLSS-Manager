@@ -56,7 +56,8 @@ public sealed partial class LibraryViewModel
     private ManagerSettings settings = new([]);
     private DllCatalogEntry[] onlineCatalog = [];
     private string libraryFilter = "All";
-    private LibraryFilterCounts filterCounts = new(0, 0, 0, 0, 0, 0);
+    private bool libraryFilterSettingsReady;
+    private LibraryFilterCounts filterCounts = new(0, 0, 0, 0, 0, 0, 0);
     private DateTime? lastScan;
     private LocalizedText[] activity = [];
     private LocalizedText toast = "";
@@ -78,7 +79,32 @@ public sealed partial class LibraryViewModel
     public string LibraryFilter
     {
         get => libraryFilter;
-        set { Set(ref libraryFilter, value); FilterLibrary(); }
+        set
+        {
+            var normalized = string.IsNullOrWhiteSpace(value) ? "All" : value;
+            if (libraryFilter == normalized) return;
+            Set(ref libraryFilter, normalized);
+            Notify(nameof(HasActiveLibraryFilter));
+            FilterLibrary();
+            if (libraryFilterSettingsReady)
+                _ = SaveLibraryFilterAsync(normalized);
+        }
+    }
+
+    public bool HasActiveLibraryFilter =>
+        LibraryFilter != LibraryFilterOptions[0].Code || !string.IsNullOrWhiteSpace(LibraryQuery) ||
+        (SelectedFeature is not null && SelectedFeature.Feature != RtxFeature.None);
+
+    private async Task SaveLibraryFilterAsync(string filter)
+    {
+        try
+        {
+            await WriteSettingsAsync(current => current with { SavedLibraryFilter = filter });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Non-critical UI preference; ignore persistence failure.
+        }
     }
     public string LibraryBadge => allGames.Length.ToString();
     public LibraryFilterCounts FilterCounts
@@ -96,7 +122,10 @@ public sealed partial class LibraryViewModel
         Set(ref libraryFilter, LibraryFilterOptions[0].Code, nameof(LibraryFilter));
         Set(ref libraryQuery, "", nameof(LibraryQuery));
         Set(ref selectedFeature, FeatureFilters[0], nameof(SelectedFeature));
+        Notify(nameof(HasActiveLibraryFilter));
         FilterLibrary();
+        if (libraryFilterSettingsReady)
+            _ = SaveLibraryFilterAsync(LibraryFilterOptions[0].Code);
     }
     public bool IsBusy => active is not null;
     public string AppVersion => "v" + typeof(LibraryViewModel).Assembly
@@ -243,6 +272,7 @@ public sealed partial class LibraryViewModel
         Notify(nameof(OptiBadge));
         Notify(nameof(OptiInstallLabel));
         NotifySimpleGameState();
+        RefreshEnhancementsForSelectedGame();
     }
 
     public bool OverlayEnabled { get => overlay; private set { Set(ref overlay, value); Notify(nameof(OverlayStatus)); } }
@@ -319,6 +349,7 @@ public sealed partial class LibraryViewModel
         InitializeExecutableCommands();
         InitializeCatalogCacheCommands();
         InitializeUiModeCommands();
+        InitializeEnhancementCommands();
         ToggleStartupScan = new Command(() => RunAsync(t => SaveSettingsAsync(settings with
             { ScanLaunchersOnStartup = !ScanLaunchersOnStartup }, t)), () => !IsBusy);
         ToggleAntiCheatFilter = new Command(() => RunAsync(t => SaveSettingsAsync(settings with
@@ -361,8 +392,8 @@ public sealed partial class LibraryViewModel
             return SaveGamesAsync(allGames.Select(g => g.Id == selected.Id ? g with { Overlay = !g.Overlay } : g).ToArray(), t);
         }), HasGame);
         OpenNvidia = new Command(() => RunAsync(_ => OpenNvidiaAsync()), () => !IsBusy);
-        ReadPreset = new Command(() => RunAsync(ReadPresetAsync), CanUseNvidiaProfile);
-        SavePreset = new Command(() => RunAsync(SavePresetAsync), () => CanUseNvidiaProfile() && GamePreset is not null);
+        ReadPreset = new Command(() => RunAsync(ReadAllDrsOverridesAsync), CanUseNvidiaProfile);
+        SavePreset = new Command(() => RunAsync(SaveAllDrsOverridesAsync), () => CanUseNvidiaProfile() && GamePreset is not null);
         DismissToast = new Command(() =>
         {
             if (IsDriverDownloading || IsDowngradeDownloading) suppressDownloadToast = true;
@@ -461,6 +492,14 @@ public sealed partial class LibraryViewModel
             uiModeSettingsReady = true;
             ApplyUiModeTransition(UiMode);
             NotifyUiMode();
+            var savedFilter = settings.SavedLibraryFilter;
+            if (!string.IsNullOrWhiteSpace(savedFilter) &&
+                LibraryFilterOptions.Any(o => o.Code.Equals(savedFilter, StringComparison.Ordinal)))
+            {
+                Set(ref libraryFilter, savedFilter, nameof(LibraryFilter));
+                Notify(nameof(HasActiveLibraryFilter));
+            }
+            libraryFilterSettingsReady = true;
             lastScan = settings.LastScan;
             Notify(nameof(LastScanLabel));
             NotifyStorageSummary();
@@ -476,6 +515,8 @@ public sealed partial class LibraryViewModel
             Notify(nameof(DeleteDriverInstallerAfterInstall));
             Notify(nameof(RemoveNvidiaAppDesktopShortcutAfterInstall));
             GoogleTranslateApiKeyText = settings.GoogleTranslateApiKey ?? "";
+            DeepLApiKeyText = settings.DeepLApiKey ?? "";
+            Notify(nameof(TranslationProvider));
             CustomHotfixFeedUrlText = string.IsNullOrWhiteSpace(settings.CustomHotfixFeedUrl)
                 ? HotfixFeedScanner.DefaultHotfixFeedUrl
                 : settings.CustomHotfixFeedUrl;
@@ -538,6 +579,7 @@ public sealed partial class LibraryViewModel
                 (version is null ? "" : $" · GeForce {NvidiaDriverLookup.Display(version)}");
             drsStatus = await Task.Run(NvidiaProfiles.AccessStatus, token);
             Notify(nameof(DrsStatus));
+            RefreshHardwareAdvice();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -612,6 +654,8 @@ public sealed partial class LibraryViewModel
         Notify(nameof(DeleteDriverInstallerAfterInstall));
         Notify(nameof(RemoveNvidiaAppDesktopShortcutAfterInstall));
         GoogleTranslateApiKeyText = value.GoogleTranslateApiKey ?? "";
+        DeepLApiKeyText = value.DeepLApiKey ?? "";
+        Notify(nameof(TranslationProvider));
         CustomHotfixFeedUrlText = string.IsNullOrWhiteSpace(value.CustomHotfixFeedUrl)
             ? HotfixFeedScanner.DefaultHotfixFeedUrl
             : value.CustomHotfixFeedUrl;
@@ -749,6 +793,7 @@ public sealed partial class LibraryViewModel
         NotifyStorageSummary();
         Notify(nameof(LibraryBadge));
         NotifySimpleGameState();
+        RefreshEnhancementsForSelectedGame();
     }
 
     private static bool IsSupportedUpscaler(DllFinding dll) =>
@@ -875,6 +920,16 @@ public sealed partial class LibraryViewModel
         if (id is not null)
         {
             Notes = [.. Notes, Message("Workspace.TransactionOriginalFilesVerifiedAgainstSHA", id, game.Root.Path)];
+            var guard = PatchGuard;
+            foreach (var (dll, target) in updates)
+            {
+                var appliedSha = target.Sha256 ?? (File.Exists(dll.Path) ? DllDetectionService.Inspect(dll.Path, token).Sha256 : "");
+                if (!string.IsNullOrWhiteSpace(appliedSha))
+                    guard.RecordSwap(game.Root.Path, dll.Path, target.Kind, target.Version.ToString(), appliedSha);
+            }
+            RecordGameHistory(game.Root.Path, "DLL",
+                GetText("History.DllSwapped", updates.Length),
+                string.Join(", ", updates.Select(u => $"{u.Target.Kind} {u.Dll.Version ?? "?"} → {u.Target.Version}")));
             await RefreshGameInventoryAsync(game, installation.Executables[0]);
         }
     }
@@ -905,6 +960,11 @@ public sealed partial class LibraryViewModel
                 if (id is not null)
                 {
                     Notes = [.. Notes, Message("Workspace.Recovery", id, game.Root.Path)];
+                    var guard = PatchGuard;
+                    foreach (var b in group) guard.RemoveDll(game.Root.Path, b.Dll.Path);
+                    RecordGameHistory(game.Root.Path, "DLL",
+                        GetText("History.DllRestored", group.Count()),
+                        string.Join(", ", group.Select(b => Path.GetFileName(b.Dll.Path))));
                     await RefreshGameInventoryAsync(game, installation.Executables[0]);
                 }
                 restored += group.Count();
@@ -975,6 +1035,9 @@ public sealed partial class LibraryViewModel
         }, token);
         if (remove) managedOpti.Remove(NormalizePathKey(row.Path));
         else managedOpti.Add(NormalizePathKey(row.Path));
+        RecordGameHistory(row.Path, "Mod",
+            remove ? GetText("History.OptiRemoved") : GetText("History.OptiInstalled"),
+            remove ? null : $"{package?.Version?.ToString() ?? "OptiScaler"} ({proxy})");
         await timing.MeasureAsync("refresh", () => RefreshGameInventoryTargetedAsync(game, exeDirectory));
         RefreshModCockpit(force: true);
         RefreshInspector();

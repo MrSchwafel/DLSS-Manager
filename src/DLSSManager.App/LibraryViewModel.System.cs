@@ -73,6 +73,7 @@ public sealed partial class LibraryViewModel
     private bool suppressDownloadToast;
     private DriverSummaryTranslator? driverTranslator;
     private string googleTranslateApiKeyText = "";
+    private string deepLApiKeyText = "";
     private string customHotfixFeedUrlText = "";
     private string googleSearchApiKeyText = "";
     private string googleSearchCxText = "";
@@ -85,7 +86,9 @@ public sealed partial class LibraryViewModel
     private DriverSummaryTranslator DriverTranslator => driverTranslator ??= new DriverSummaryTranslator(
         Http,
         DataFolders.DriverTranslationCachePath,
-        () => settings.GoogleTranslateApiKey);
+        () => settings.GoogleTranslateApiKey,
+        deepLApiKeyProvider: () => settings.DeepLApiKey,
+        providerPreference: () => settings.TranslationProvider);
 
     public LocalizedText DriverStatus { get => driverStatus; private set => Set(ref driverStatus, value); }
     public string DriverColor { get => driverColor; private set => Set(ref driverColor, value); }
@@ -292,13 +295,34 @@ public sealed partial class LibraryViewModel
     }
 
     public string ClientLanguageCode => Language;
-    public bool CanTranslateDriverSummaries => ClientLanguageCode == German;
+    public bool CanTranslateDriverSummaries => ClientLanguageProvider.CanTranslateFromEnglish(ClientLanguageCode);
     public string TranslateDriverSummariesLabel =>
         GetText("Settings.TranslateDriverNotes");
     public string GoogleTranslateApiKeyText
     {
         get => googleTranslateApiKeyText;
         set => Set(ref googleTranslateApiKeyText, value);
+    }
+    public string DeepLApiKeyText
+    {
+        get => deepLApiKeyText;
+        set => Set(ref deepLApiKeyText, value);
+    }
+    public DisplayOption[] TranslationProviderOptions { get; } =
+    [
+        new("Auto", "Drivers.TranslationProviderAuto"),
+        new("DeepL", "Drivers.TranslationProviderDeepL"),
+        new("Google", "Drivers.TranslationProviderGoogle")
+    ];
+    public string TranslationProvider
+    {
+        get => string.IsNullOrWhiteSpace(settings.TranslationProvider) ? "Auto" : settings.TranslationProvider;
+        set
+        {
+            var normalized = value is "DeepL" or "Google" ? value : "Auto";
+            if (TranslationProvider == normalized) return;
+            _ = RunAsync(t => SaveSettingsAsync(settings with { TranslationProvider = normalized }, t));
+        }
     }
     public string CustomHotfixFeedUrlText
     {
@@ -335,6 +359,7 @@ public sealed partial class LibraryViewModel
     public ICommand ToggleRemoveNvidiaAppDesktopShortcutAfterInstall { get; private set; } = null!;
     public ICommand ToggleTranslateDriverSummaries { get; private set; } = null!;
     public ICommand SaveGoogleTranslateApiKey { get; private set; } = null!;
+    public ICommand SaveDeepLApiKey { get; private set; } = null!;
     public ICommand SaveHotfixSourceSettings { get; private set; } = null!;
     public ICommand ClearDriverCache { get; private set; } = null!;
     public ICommand InstallAppUpdate { get; private set; } = null!;
@@ -457,6 +482,14 @@ public sealed partial class LibraryViewModel
                     : GoogleTranslateApiKeyText.Trim()
             }, t)),
             () => !IsBusy);
+        SaveDeepLApiKey = new Command(
+            () => RunAsync(t => SaveSettingsAsync(settings with
+            {
+                DeepLApiKey = string.IsNullOrWhiteSpace(DeepLApiKeyText)
+                    ? null
+                    : DeepLApiKeyText.Trim()
+            }, t)),
+            () => !IsBusy);
         SaveHotfixSourceSettings = new Command(
             () => RunAsync(t => SaveSettingsAsync(settings with
             {
@@ -545,7 +578,8 @@ public sealed partial class LibraryViewModel
             {
                 DriverTooltipStyle = DriverPreviewStyle.ToString(),
                 PreferredLanguage = preferredLanguage ?? settings.PreferredLanguage,
-                UiMode = UiMode
+                UiMode = UiMode,
+                SavedLibraryFilter = LibraryFilter
             };
             await Task.Run(() => library.SaveSettings(updated), token);
             settings = updated;

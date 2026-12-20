@@ -8,11 +8,30 @@ public static class LocalizationService
     public const string Auto = "auto";
     public const string German = "de";
     public const string English = "en";
+    public const string French = "fr";
+    public const string Spanish = "es";
+    public const string Polish = "pl";
+    public const string Italian = "it";
+    public const string Portuguese = "pt";
+    public const string ChineseSimplified = "zh";
+    public const string Japanese = "ja";
+    public const string Korean = "ko";
+
+    public static IReadOnlyList<string> SupportedLanguages { get; } =
+        [English, German, French, Spanish, Polish, Italian, Portuguese, ChineseSimplified, Japanese, Korean];
 
     private static readonly Dictionary<string, (CultureInfo Culture, IReadOnlyDictionary<string, string> Strings)> Catalogs = new()
     {
         [English] = (CultureInfo.GetCultureInfo("en-US"), Load(English)),
-        [German] = (CultureInfo.GetCultureInfo("de-DE"), Load(German))
+        [German] = (CultureInfo.GetCultureInfo("de-DE"), Load(German)),
+        [French] = (CultureInfo.GetCultureInfo("fr-FR"), Load(French)),
+        [Spanish] = (CultureInfo.GetCultureInfo("es-ES"), Load(Spanish)),
+        [Polish] = (CultureInfo.GetCultureInfo("pl-PL"), Load(Polish)),
+        [Italian] = (CultureInfo.GetCultureInfo("it-IT"), Load(Italian)),
+        [Portuguese] = (CultureInfo.GetCultureInfo("pt-BR"), Load(Portuguese)),
+        [ChineseSimplified] = (CultureInfo.GetCultureInfo("zh-CN"), Load(ChineseSimplified)),
+        [Japanese] = (CultureInfo.GetCultureInfo("ja-JP"), Load(Japanese)),
+        [Korean] = (CultureInfo.GetCultureInfo("ko-KR"), Load(Korean))
     };
     public static string SystemLanguage { get; } = ResolveLanguage(null, CultureInfo.CurrentUICulture);
     private static string language = SystemLanguage;
